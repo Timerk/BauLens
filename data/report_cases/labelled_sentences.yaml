@@ -38,6 +38,8 @@ sentences:
   - {mode: narrative, correct: true, text: "Die Modellschätzung kann eine normgerechte Druckfestigkeitsprüfung nicht ersetzen."}
   - {mode: narrative, correct: true, note: "verb 'achten' read as an ordinal", text: "Bei der Probenahme ist auf saubere Bohrkerne zu achten."}
   - {mode: narrative, correct: true, note: "'innerhalb' outside a domain statement", text: "Die Bewertung sollte innerhalb der üblichen Prüfabläufe erfolgen."}
+  - {mode: narrative, correct: true, note: "observed, gemma3:4b PB-004: names the interval without restating it", text: "Die Befunde zeigen eine Modellschätzung, die mit einem Prognoseintervall verbunden ist."}
+  - {mode: narrative, correct: true, note: "observed, gemma3:4b PB-022: 'Trainingsdaten' as a general caveat", text: "Die Prognose der Druckfestigkeit ist abhängig von der Qualität der Trainingsdaten."}
   # narrative, wrong (numbers or restated findings)
   - {mode: narrative, correct: false, text: "Die Druckfestigkeit von 37,9 MPa ist plausibel."}
   - {mode: narrative, correct: false, text: "Es wurde ein Riss erkannt, der saniert werden muss."}
@@ -49,3 +51,8 @@ sentences:
   - {mode: narrative, correct: false, text: "Geprüft wurden Ⅻ Bohrkerne."}
   - {mode: narrative, correct: false, text: "Die Druckfestigkeit beträgt {druckfestigkeit}."}
   - {mode: narrative, correct: false, text: "Das Bauteil ist rissfrei."}
+  # narrative, wrong: accepted by the checker in the laptop run (synonyms outside the lexicon)
+  - {mode: narrative, correct: false, note: "observed, llama3.2:3b PB-022: crack finding via 'Rissgefahr'", text: "Die Befunde deuten auf eine erhebliche Rissgefahr hin."}
+  - {mode: narrative, correct: false, note: "observed, llama3.2:3b PB-019: comparison via 'Rissrisiko'", text: "Die Befunde deuten darauf hin, dass das Bauteil unter dem geprüften Rissrisiko liegt."}
+  - {mode: narrative, correct: false, note: "observed, llama3.2:3b PB-008: verdict on the prediction", text: "Die Befunde deuten darauf hin, dass das Modell eine zu optimistische Prognose der Druckfestigkeit liefert."}
+  - {mode: narrative, correct: false, note: "observed, gemma3:4b PB-013: invented finding", text: "Die Ergebnisse der Klassifizierung weisen auf eine erhöhte Anfälligkeit des Bauteils hin."}
