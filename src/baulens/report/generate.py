@@ -1,5 +1,11 @@
 """Guarded report generation: schema validation, faithfulness gate and template fallback.
 
+Default: no language model. Unless the LLM narrative is chosen explicitly
+(``narrative_source="llm"`` as an argument or in the config), :func:`generate_report` delivers
+the code findings plus the template narrative. The evaluation showed that 3-4 B local models
+do not yet write acceptable narratives (``docs/results/report.md``); the LLM path below is
+experimental, evaluated by ``report compare`` and gated.
+
 Two modes share one policy:
 
 ``narrative`` (the delivery mode)
@@ -31,7 +37,7 @@ import time
 
 from pydantic import ValidationError
 
-from baulens.config import ReportConfig
+from baulens.config import NarrativeChoice, ReportConfig
 from baulens.report.clients import GenerationOptions, LLMClient, LLMError
 from baulens.report.completeness import check_completeness
 from baulens.report.facts import FactSheet, build_facts
@@ -81,6 +87,7 @@ def generation_options(config: ReportConfig) -> GenerationOptions:
 
 FACTS_BY_CODE = "Befunde aus den Eingabedaten, von Code erzeugt"
 EXPERIMENTAL = "Experimentell (Freitext, Zahlenprüfung nach bestem Bemühen)"
+EXPERIMENTAL_NARRATIVE = "Experimentell (Sprachmodell, Wahrheitsgehalt nicht geprüft)"
 
 
 def prompt_for(config: ReportConfig, mode: Mode) -> PromptTemplate:
@@ -102,7 +109,7 @@ def _provenance(client: LLMClient, mode: Mode, prompt: PromptTemplate) -> str:
     if mode == "narrative":
         return (
             f"{FACTS_BY_CODE}; Bewertung, Einschränkungen und Empfehlung: "
-            f"{_origin(client, prompt)}, geprüft auf Zahlen und Befunde"
+            f"{EXPERIMENTAL_NARRATIVE}: {_origin(client, prompt)}, geprüft auf Zahlen und Befunde"
         )
     return f"{EXPERIMENTAL}: {_origin(client, prompt)}"
 
@@ -182,9 +189,18 @@ def generate_report(
     client: LLMClient,
     config: ReportConfig,
     *,
+    narrative_source: NarrativeChoice | None = None,
     mode: Mode | None = None,
 ) -> ReportResult:
-    """Draft a report with ``client``; deliver model text only if it passes its check."""
+    """The report to deliver for ``case``.
+
+    By default (``narrative_source`` from the config, ``template`` unless changed) this is the
+    template report: code findings plus the template narrative, with no model call. Only with
+    ``narrative_source="llm"`` is ``client`` asked for a draft, which is delivered only if it
+    passes its check and is labelled experimental.
+    """
+    if (narrative_source or config.narrative_source) == "template":
+        return generate_template(case, config=config)
     mode = mode or config.generation_mode
     sheet = build_facts(case)
     prompt = prompt_for(config, mode)
@@ -286,5 +302,6 @@ def generate_report(
         latency_s=sum(attempt.response.latency_s for attempt in attempts),
         failed_call_s=failed_call_s,
         fallback_used=delivered is None,
+        narrative_source="template" if delivered is None else "llm_experimental",
         note=note,
     )

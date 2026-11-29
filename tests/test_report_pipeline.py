@@ -22,7 +22,10 @@ from baulens.report.prompting import ChatMessage, initial_messages, load_prompt
 from baulens.report.replay import RecordingClient, ReplayClient, load_records, replay_path
 from baulens.schemas import InspectionInput
 
-CONFIG = load_config(Path("configs/report.yaml"), ReportConfig)
+# These tests exercise the opt-in LLM path; the template default has its own test.
+CONFIG = load_config(Path("configs/report.yaml"), ReportConfig).model_copy(
+    update={"narrative_source": "llm"}
+)
 CASES_PATH = Path(__file__).parents[1] / "data" / "report_cases" / "cases.jsonl"
 REPLAY_DIR = Path(__file__).parents[1] / "data" / "report_replays"
 runner = CliRunner()
@@ -278,6 +281,8 @@ def test_cli_generate_check_and_reject_path(tmp_path: Path) -> None:
             str(case_path),
             "--mode",
             "replay",
+            "--narrative",
+            "llm",
             "--model",
             "none:0b",
             "--json",

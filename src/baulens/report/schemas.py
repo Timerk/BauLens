@@ -45,6 +45,8 @@ DISCLAIMER = (
 """Inserted by code, never generated. Deliberately free of numbers."""
 
 Source = Literal["live", "replay", "fake", "template"]
+NarrativeSource = Literal["template", "llm_experimental"]
+"""Who wrote the delivered assessment, limitations and recommendations."""
 Status = Literal["accepted", "rejected", "invalid", "error", "replay_miss", "template"]
 Mode = Literal["free", "narrative"]
 CheckStatus = Literal["ok", "invented", "misattributed", "inexact", "unbound", "restated"]
@@ -223,4 +225,8 @@ class ReportResult(_Model):
     latency_s: float = Field(default=0.0, description="Sum over completed model calls")
     failed_call_s: float = Field(default=0.0, description="Wall time of calls that failed")
     fallback_used: bool = False
+    narrative_source: NarrativeSource = Field(
+        default="template",
+        description="'template', or 'llm_experimental' when a checked model text is delivered",
+    )
     note: str | None = None

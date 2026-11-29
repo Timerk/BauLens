@@ -5,6 +5,7 @@ models:
 temperature: 0.0
 max_tokens: 64
 num_ctx: 2048
+narrative_source: template
 generation_mode: narrative
 compare_modes:
   - free

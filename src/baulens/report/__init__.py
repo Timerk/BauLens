@@ -4,9 +4,12 @@ Typical use (API, dashboard)::
 
     from baulens.report import ReplayClient, generate_report
 
-    client = ReplayClient.from_directory(project_path(config.replay_dir), "llama3.2:3b")
-    result = generate_report(case, client, config)
-    markdown = result.delivered.to_markdown()   # never an unfaithful model draft
+    client = ReplayClient.from_directory(project_path(config.replay_dir), "gemma3:4b")
+    result = generate_report(case, client, config)  # default: code findings + template narrative
+    markdown = result.delivered.to_markdown()
+
+    # experimental, gated LLM narrative (opt-in):
+    result = generate_report(case, client, config, narrative_source="llm")
 """
 
 from baulens.report.clients import FakeClient, LLMClient, LLMError, OllamaClient

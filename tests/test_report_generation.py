@@ -36,7 +36,10 @@ from baulens.report.schemas import DISCLAIMER, InspectionReport, ReportDraft
 from baulens.report.template import template_draft
 from baulens.schemas import InspectionInput
 
-CONFIG = load_config(Path("configs/report.yaml"), ReportConfig)
+# These tests exercise the opt-in LLM path; the template default has its own test.
+CONFIG = load_config(Path("configs/report.yaml"), ReportConfig).model_copy(
+    update={"narrative_source": "llm"}
+)
 FREE = CONFIG.model_copy(update={"generation_mode": "free"})
 
 

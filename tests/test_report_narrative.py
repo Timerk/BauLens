@@ -24,7 +24,10 @@ from baulens.schemas import (
     StrengthPrediction,
 )
 
-CONFIG = load_config(Path("configs/report.yaml"), ReportConfig)
+# These tests exercise the opt-in LLM path; the template default has its own test.
+CONFIG = load_config(Path("configs/report.yaml"), ReportConfig).model_copy(
+    update={"narrative_source": "llm"}
+)
 FREE = CONFIG.model_copy(update={"generation_mode": "free"})
 
 
@@ -245,3 +248,27 @@ def test_generate_report_never_raises(seed: int) -> None:
             assert check_narrative(narrative).faithful
         if result.status != "accepted":
             assert result.fallback_used
+
+
+def test_default_report_uses_no_language_model() -> None:
+    """Product default (API and `report generate`): code findings plus the template narrative.
+
+    The LLM narrative is an explicit, experimental opt-in.
+    """
+    default = load_config(Path("configs/report.yaml"), ReportConfig)
+    assert default.narrative_source == "template"
+    case = both_case()
+    client = FakeClient([narrative_reply()], model="m")
+    result = generate_report(case, client, default)
+    assert client.calls == []
+    assert result.status == "template" and result.source == "template"
+    assert result.narrative_source == "template" and result.model is None
+    sections = result.delivered.draft.sections()
+    assert {n: sections[n] for n in FACT_SECTIONS if n in sections} == template_facts(
+        build_facts(case)
+    )
+    assert "Experimentell" not in result.delivered.provenance
+
+    opted_in = generate_report(case, client, default, narrative_source="llm")
+    assert opted_in.status == "accepted" and opted_in.narrative_source == "llm_experimental"
+    assert "Experimentell (Sprachmodell" in opted_in.delivered.provenance

@@ -224,6 +224,11 @@ def cracks_benchmark(config: CracksConfigOption = DEFAULT_CRACKS_CONFIG) -> None
     _echo_json(asdict(result))
 
 
+class NarrativeOption(StrEnum):
+    TEMPLATE = "template"
+    LLM = "llm"
+
+
 class GenerationChoice(StrEnum):
     NARRATIVE = "narrative"
     FREE = "free"
@@ -274,11 +279,18 @@ def report_generate(
     mode: Annotated[
         ReportMode | None, typer.Option(help="live, replay or template; default BAULENS_LLM_MODE.")
     ] = None,
+    narrative: Annotated[
+        NarrativeOption | None,
+        typer.Option(
+            help="template (default: no language model) or llm (experimental: checked model "
+            "narrative, template fallback); default narrative_source in config."
+        ),
+    ] = None,
     generation: Annotated[
         GenerationChoice | None,
         typer.Option(
-            help="narrative (findings by code, the delivery mode) or free (experimental); "
-            "default from config."
+            help="With --narrative llm: narrative (findings by code) or free (experimental "
+            "baseline); default from config."
         ),
     ] = None,
     config_path: ReportConfigOption = Path("configs/report.yaml"),
@@ -291,12 +303,16 @@ def report_generate(
     selected = mode or ReportMode(settings.llm_mode)
     model_name = model or config.default_model
     chosen: GenerationMode = generation.value if generation else config.generation_mode
+    use_llm = (narrative.value if narrative else config.narrative_source) == "llm"
+    if generation is not None and not use_llm:
+        typer.echo("--generation applies only with --narrative llm.", err=True)
+        raise typer.Exit(code=2)
     result: ReportResult
-    if selected is ReportMode.TEMPLATE:
+    if selected is ReportMode.TEMPLATE or not use_llm:
         result = generate_template(case, config=config)
     elif selected is ReportMode.REPLAY:
         replay = ReplayClient.from_directory(project_path(config.replay_dir), model_name)
-        result = generate_report(case, replay, config, mode=chosen)
+        result = generate_report(case, replay, config, narrative_source="llm", mode=chosen)
     else:
         client = OllamaClient(
             str(settings.ollama_host),
@@ -305,19 +321,26 @@ def report_generate(
             keep_alive=config.keep_alive,
         )
         try:
-            result = generate_report(case, client, config, mode=chosen)
+            result = generate_report(case, client, config, narrative_source="llm", mode=chosen)
         finally:
             client.close()
     console = Console()
     if as_json:
         typer.echo(result.model_dump_json(indent=2))
         return
-    if chosen == "free" and selected is not ReportMode.TEMPLATE:
+    if result.source != "template" and chosen == "free":
         _say(console, "EXPERIMENTELL: Freitext-Modus, Zahlenprüfung nach bestem Bemühen.")
+    elif result.source != "template":
+        _say(
+            console,
+            "EXPERIMENTELL: Sprachmodell-Bewertung, geprüft auf Zahlen und Befunde; "
+            "Wahrheitsgehalt nicht geprüft.",
+        )
     _say(console, result.delivered.to_markdown())
     _say(
         console,
-        f"status: {result.status} | source: {result.source} | model: {result.model or '-'} | "
+        f"status: {result.status} | source: {result.source} | "
+        f"narrative: {result.narrative_source} | model: {result.model or '-'} | "
         f"prompt: {result.prompt_version} | latency: {result.latency_s:.1f} s",
     )
     if result.note:

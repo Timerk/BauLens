@@ -206,7 +206,7 @@ def run_mode(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with LoadMonitor() as monitor, out_path.open("w", encoding="utf-8", newline="\n") as out:
         for index, case in enumerate(cases, start=1):
-            result = generate_report(case, recorder, config, mode=mode)
+            result = generate_report(case, recorder, config, narrative_source="llm", mode=mode)
             results.append(result)
             out.write(result.model_dump_json() + "\n")
             out.flush()

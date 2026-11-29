@@ -38,6 +38,10 @@ use and no agent loop.
 - **Facts:** one module renders every input number once, in German format and with enough
   precision (no cap) to keep the decisions the input encodes (a crack probability of
   0.4999999999 against a threshold of 0.5 renders as 49,99999999 % against 50 %).
+- **Default without a language model.** The evaluation measured that 3–4 B local models do not
+  yet write acceptable narratives (9 of 11 accepted ones had problems on review), so the delivered
+  report defaults to code findings plus the template narrative. The LLM narrative below is an
+  explicit opt-in (`narrative_source: llm`), labelled experimental; `report compare` evaluates it.
 - **Narrative delivery** (final shape, decided after four review rounds of PR #11). Code renders
   every finding: numbers, units, intervals, the threshold comparison, the crack decision, the
   training-domain statement, identifiers and dates. The model writes only three short narrative

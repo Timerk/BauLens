@@ -93,6 +93,7 @@ class CracksConfig(PipelineConfig):
 
 
 GenerationMode = Literal["free", "narrative"]
+NarrativeChoice = Literal["template", "llm"]
 
 
 def _both_modes() -> list[GenerationMode]:
@@ -106,6 +107,11 @@ class ReportConfig(PipelineConfig):
     temperature: float = Field(ge=0, le=2)
     max_tokens: PositiveInt
     num_ctx: PositiveInt = 4096
+    narrative_source: NarrativeChoice = Field(
+        default="template",
+        description="Delivered narrative: 'template' (default) or 'llm' (experimental, gated); "
+        "small local models did not write acceptable narratives in the evaluation",
+    )
     generation_mode: GenerationMode = "narrative"
     compare_modes: list[GenerationMode] = Field(default_factory=_both_modes, min_length=1)
     prompt_template: str = Field(default="report_v2", pattern=r"^[a-z0-9_]+$")
