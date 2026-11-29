@@ -85,8 +85,10 @@ class OllamaClient:
             raise LLMError(f"Ollama returned HTTP {response.status_code}: {response.text[:300]}")
         try:
             data = response.json()
-        except ValueError as error:
-            raise LLMError("Ollama returned a non-JSON response") from error
+        except Exception as error:  # ValueError, RecursionError (deep nesting), MemoryError, ...
+            raise LLMError(
+                f"Ollama returned an undecodable response ({error.__class__.__name__})"
+            ) from error
         if not isinstance(data, dict):
             raise LLMError("Ollama returned an unexpected JSON payload")
         if "error" in data:
