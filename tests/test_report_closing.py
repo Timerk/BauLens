@@ -226,14 +226,29 @@ def test_a_failing_template_still_gives_a_minimal_report(monkeypatch: pytest.Mon
 # --- 5. undecodable HTTP envelope ------------------------------------------------------------
 
 
-def test_deeply_nested_envelope_is_a_model_error() -> None:
+@pytest.mark.parametrize("force_recursion_error", [False, True])
+def test_deeply_nested_envelope_is_a_model_error(
+    force_recursion_error: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reviewer's 5,000-deep envelope. Whether ``json`` raises ``RecursionError`` on it
+    depends on the platform's stack (it does on Windows, not on the Linux runner), so the
+    decoder error is also forced; either way generation falls back and never raises."""
     body = b'{"message":{"content":"{}"},"extra":' + b"[" * 5000 + b"0" + b"]" * 5000 + b"}"
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=body, headers={"content-type": "application/json"})
 
+    if force_recursion_error:
+
+        def deep(self: httpx.Response, **_: object) -> object:
+            raise RecursionError("maximum recursion depth exceeded")
+
+        monkeypatch.setattr(httpx.Response, "json", deep)
     client = OllamaClient("http://ollama", "m", transport=httpx.MockTransport(handler))
     result = generate_report(both_case(), client, LLM, mode="narrative")
-    assert result.status == "error" and result.fallback_used
-    assert "RecursionError" in (result.note or "")
+    assert result.fallback_used and result.narrative_source == "template"
     assert json.loads(result.model_dump_json())["narrative_source"] == "template"
+    if force_recursion_error:
+        assert result.status == "error" and "RecursionError" in (result.note or "")
+    else:
+        assert result.status in {"error", "invalid"}
