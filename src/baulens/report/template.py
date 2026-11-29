@@ -27,7 +27,9 @@ TEMPLATE_ASSESSMENT = (
 
 
 def short(text: str, limit: int = MAX_METADATA_CHARS) -> str:
-    """Shorten free-text metadata for display; the full value stays in the input."""
+    """Free-text metadata for display, on one line and shortened; the full value stays in the
+    input. (Markdown characters are escaped when the report is rendered.)"""
+    text = " ".join(text.split())
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
@@ -41,8 +43,8 @@ def _shown(sheet: FactSheet, field: str) -> str:
 def _subject(sheet: FactSheet) -> str:
     case = sheet.case
     if case.image is not None and case.image.element:
-        return f"das Bauteil „{short(case.image.element)}“ (Fall {case.case_id})"
-    return f"den Fall {case.case_id}"
+        return f"das Bauteil „{short(case.image.element)}“ (Fall {short(case.case_id)})"
+    return f"den Fall {short(case.case_id)}"
 
 
 def template_draft(sheet: FactSheet) -> ReportDraft:

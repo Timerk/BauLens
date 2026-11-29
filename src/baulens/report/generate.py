@@ -126,13 +126,60 @@ def _fallback(sheet: FactSheet, mode: Mode, reason: str) -> InspectionReport:
     return report.model_copy(update={"provenance": provenance})
 
 
+EMERGENCY_PROVENANCE = "Notbericht ohne Sprachmodell: Befunde konnten nicht erzeugt werden"
+
+
+def _emergency_result(case: InspectionInput, reason: str) -> ReportResult:
+    """Minimal valid report when even the template cannot be built; never raises."""
+    case_id = " ".join(case.case_id.split())[:120] or "?"
+    report = InspectionReport(
+        case_id=case_id,
+        draft=ReportDraft(
+            zusammenfassung=(
+                "Für diesen Fall konnte aus den Eingabedaten kein Bericht erzeugt werden."
+            ),
+            einschraenkungen="Es liegen keine aufbereiteten Befunde vor.",
+            empfehlung="Die Eingabedaten sind fachlich zu prüfen; der Bericht ist neu zu erzeugen.",
+        ),
+        generator="template",
+        provenance=EMERGENCY_PROVENANCE,
+    )
+    try:
+        digest = input_sha256(case)
+    except Exception:  # pragma: no cover - a validated model always serialises
+        digest = "0" * 64
+    return ReportResult(
+        case_id=case_id,
+        input_sha256=digest,
+        source="template",
+        model=None,
+        prompt_version="-",
+        status="template",
+        delivered=report,
+        fallback_used=True,
+        note=f"Notbericht: {reason}",
+    )
+
+
 def generate_template(
     case: InspectionInput,
     *,
     note: str | None = None,
     config: ReportConfig | None = None,
 ) -> ReportResult:
-    """Template report with its checks, in the same result shape as a model report."""
+    """Template report with its checks, in the same result shape as a model report.
+
+    Never raises: if the template cannot be built, a minimal emergency report is returned.
+    """
+    try:
+        return _template_result(case, note=note, config=config)
+    except Exception as error:
+        return _emergency_result(case, f"Vorlage nicht erzeugbar ({error.__class__.__name__})")
+
+
+def _template_result(
+    case: InspectionInput, *, note: str | None, config: ReportConfig | None
+) -> ReportResult:
     sheet = build_facts(case)
     prompt = load_prompt(config.prompt_template) if config is not None else load_prompt()
     report = template_report(sheet)
@@ -201,7 +248,21 @@ def generate_report(
     """
     if (narrative_source or config.narrative_source) == "template":
         return generate_template(case, config=config)
-    mode = mode or config.generation_mode
+    try:
+        return _generate_with_model(case, client, config, mode or config.generation_mode)
+    except Exception as error:
+        # Delivery must never fail: an unexpected error anywhere on the model path (client,
+        # parsing, rendering) delivers the template, labelled with the reason.
+        return generate_template(
+            case,
+            config=config,
+            note=f"Modellpfad fehlgeschlagen ({error.__class__.__name__}); Vorlagentext geliefert",
+        )
+
+
+def _generate_with_model(
+    case: InspectionInput, client: LLMClient, config: ReportConfig, mode: Mode
+) -> ReportResult:
     sheet = build_facts(case)
     prompt = prompt_for(config, mode)
     digest = input_sha256(case)

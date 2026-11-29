@@ -172,6 +172,9 @@ def parse_draft(text: str, sheet: FactSheet) -> ReportDraft:
     """Free-text mode: validate a reply against the draft schema of this case."""
     data = _load_object(text)
     _sections(data, required_sections(sheet, "free"))
+    for name, value in data.items():
+        if isinstance(value, str) and len(value) > MAX_SECTION_CHARS:
+            raise DraftError(f"{name}: höchstens {MAX_SECTION_CHARS} Zeichen")
     try:
         return ReportDraft.model_validate(
             {key: value.strip() if isinstance(value, str) else value for key, value in data.items()}

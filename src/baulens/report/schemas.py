@@ -1,5 +1,6 @@
 """Output contracts of the report generator: the draft, the checks and the run result."""
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -35,6 +36,11 @@ NARRATIVE_SECTIONS: tuple[SectionName, ...] = ("bewertung", "einschraenkungen", 
 numbers and no findings."""
 MAX_NARRATIVE_CHARS = 900
 MAX_SECTION_CHARS = 2000
+"""Longest section a model may write (free text); enforced when its reply is parsed."""
+MAX_RENDERED_CHARS = 200_000
+"""Longest section the report accepts: code-rendered findings for extreme but valid inputs
+(for example 1.8e308 MPa, or 5e-324 kg/m³ with all its decimals) need far more than a
+model's limit."""
 
 DISCLAIMER = (
     "Hinweis: Dieser Prüfberichtsentwurf wurde automatisiert erstellt und enthält "
@@ -67,12 +73,12 @@ class _Model(BaseModel):
 class ReportDraft(_Model):
     """The part of the report written by the model (or by the template)."""
 
-    zusammenfassung: str = Field(min_length=1, max_length=MAX_SECTION_CHARS)
-    druckfestigkeit: str | None = Field(default=None, min_length=1, max_length=MAX_SECTION_CHARS)
-    rissbefund: str | None = Field(default=None, min_length=1, max_length=MAX_SECTION_CHARS)
-    bewertung: str | None = Field(default=None, min_length=1, max_length=MAX_SECTION_CHARS)
-    einschraenkungen: str = Field(min_length=1, max_length=MAX_SECTION_CHARS)
-    empfehlung: str = Field(min_length=1, max_length=MAX_SECTION_CHARS)
+    zusammenfassung: str = Field(min_length=1, max_length=MAX_RENDERED_CHARS)
+    druckfestigkeit: str | None = Field(default=None, min_length=1, max_length=MAX_RENDERED_CHARS)
+    rissbefund: str | None = Field(default=None, min_length=1, max_length=MAX_RENDERED_CHARS)
+    bewertung: str | None = Field(default=None, min_length=1, max_length=MAX_RENDERED_CHARS)
+    einschraenkungen: str = Field(min_length=1, max_length=MAX_RENDERED_CHARS)
+    empfehlung: str = Field(min_length=1, max_length=MAX_RENDERED_CHARS)
 
     def sections(self) -> dict[SectionName, str]:
         """Non-empty sections in report order."""
@@ -96,11 +102,39 @@ class InspectionReport(_Model):
     )
 
     def to_markdown(self) -> str:
-        lines = [f"# Prüfberichtsentwurf {self.case_id}", ""]
+        """Markdown for display. Every text is escaped, so no input metadata or model text
+        can add a heading, a table, HTML or a comment; provenance and disclaimer come first,
+        before any model-written text."""
+        lines = [
+            f"# Prüfberichtsentwurf {escape_markdown(self.case_id)}",
+            "",
+            f"_Herkunft: {escape_markdown(self.provenance)}_",
+            "",
+            f"> {escape_markdown(self.disclaimer)}",
+            "",
+        ]
         for name, text in self.draft.sections().items():
-            lines += [f"## {SECTION_TITLES[name]}", "", text.strip(), ""]
-        lines += [f"> {self.disclaimer}", "", f"_Herkunft: {self.provenance}_"]
-        return "\n".join(lines) + "\n"
+            lines += [f"## {SECTION_TITLES[name]}", "", escape_markdown(text), ""]
+        return "\n".join(lines)
+
+
+_MARKDOWN_SPECIAL = re.compile(r"([\\`*_{}\[\]<>#|~&])")
+# Only meaningful at the start of a line, and every escaped text is a single line.
+_BLOCK_START = re.compile(r"^([-+=]|\d+(?=[.)]))")
+
+
+def escape_markdown(text: str) -> str:
+    """One line of literal text: whitespace runs (including newlines) become one space and
+    every character with a Markdown or HTML meaning is backslash-escaped; a leading list,
+    setext or numbered-list marker is escaped too."""
+    escaped = _MARKDOWN_SPECIAL.sub(r"\\\1", " ".join(text.split()))
+    match = _BLOCK_START.match(escaped)
+    if match is None:
+        return escaped
+    if match.group(1)[0].isdigit():
+        end = match.end()
+        return escaped[:end] + "\\" + escaped[end:]  # "1. …" would start a list
+    return "\\" + escaped
 
 
 class NumberCheck(_Model):
