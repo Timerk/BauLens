@@ -230,8 +230,44 @@ def normalize_typography(text: str) -> str:
     return re.sub(_INVISIBLE, "", text.translate(_TYPOGRAPHY))
 
 
-def find_numerals(text: str, *, include_ascii_digits: bool = True) -> list[Numeral]:
-    """Every numeral in ``text``: digits, numeric symbols, Roman numerals and number words."""
+_STRICT_ROMAN = frozenset("IVXLCDM")
+_NUMBER_STEMS = (
+    *(word for word in _SMALL if word not in {"null", "eins", "zwo"}),
+    *_TENS,
+    "hundert",
+    "tausend",
+    "zweit",
+    "dritt",
+    "viert",
+    "fünft",
+    "sechst",
+    "siebt",
+    "neunt",
+    "zehnt",
+)
+_NOT_NUMBER_COMPOUNDS = re.compile(
+    r"^(zweifel(?!d)|zweig|achtung|achtsam|achte(n|t|st)?$|dreist)"
+)  # "Zweifel", not "Zweifeldbrücke"
+
+
+def _starts_with_number(word: str) -> bool:
+    """Strict mode: a word that starts with a number stem ("Zweifeldbrücke",
+    "zweitgenannte", "Dreieck"), except listed ordinary words ("Zweifel", "Achtung")."""
+    lowered = word.lower()
+    if _NOT_NUMBER_COMPOUNDS.match(lowered):
+        return False
+    return any(lowered.startswith(stem) and len(lowered) >= len(stem) + 3 for stem in _NUMBER_STEMS)
+
+
+def find_numerals(
+    text: str, *, include_ascii_digits: bool = True, strict: bool = False
+) -> list[Numeral]:
+    """Every numeral in ``text``: digits, numeric symbols, Roman numerals and number words.
+
+    ``strict`` (narrative check) also counts every standalone Roman numeral letter
+    (``V``, ``X``) and every word that starts with a number stem; the free-text check cannot,
+    because code-rendered element names and ordinary prose would then fail.
+    """
     found: list[Numeral] = []
     index = 0
     while index < len(text):
@@ -244,17 +280,21 @@ def find_numerals(text: str, *, include_ascii_digits: bool = True) -> list[Numer
                 found.append(Numeral("digit", index, end, text[index:end]))
             index = end
             continue
-        if unicodedata.category(char) in {"Nd", "Nl", "No"}:
+        if unicodedata.category(char) in {"Nd", "Nl", "No"} or (
+            not char.isascii() and unicodedata.numeric(char, None) is not None
+        ):  # also numeric ideographs such as 四
             exponent = char in "²³" and _UNIT_EXPONENT_BEFORE.search(text[:index])
             if not exponent:
                 found.append(Numeral("symbol", index, index + 1, char))
         index += 1
     for match in _WORD.finditer(text):
         word = match.group()
-        if _ROMAN.match(word) or (
-            word in {"I", "V", "X"} and _ROMAN_SINGLE_AFTER.search(text[: match.start()])
+        if (
+            _ROMAN.match(word)
+            or (word in {"I", "V", "X"} and _ROMAN_SINGLE_AFTER.search(text[: match.start()]))
+            or (strict and word in _STRICT_ROMAN)
         ):
             found.append(Numeral("roman", match.start(), match.end(), word))
-        elif is_number_word(word):
+        elif is_number_word(word) or (strict and _starts_with_number(word)):
             found.append(Numeral("word", match.start(), match.end(), word))
     return sorted(found, key=lambda numeral: numeral.start)
