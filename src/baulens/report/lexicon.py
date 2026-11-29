@@ -1,4 +1,4 @@
-"""Word lists that bind a number to its meaning, shared by the free-text and the slot checks.
+"""Word lists that bind a number to its meaning, used by the free-text checker.
 
 All patterns are case-insensitive regular expressions on German text. They are deliberately
 small and listed in one place so that a reviewer can see exactly what "the sentence names the
@@ -16,13 +16,6 @@ DEADLINE = re.compile(
 
 CAPTURE = re.compile(r"aufgenommen|aufnahme|erfasst|fotografiert|bildaufnahme", re.IGNORECASE)
 """The capture date and time may only be stated as the time the image was taken."""
-
-NEGATION = re.compile(
-    r"\b(nicht|nie|niemals|weder|statt|anstatt)\b|\bkein\w*\b(?!\s+(?:\w+\s+)?Riss)",
-    re.IGNORECASE,
-)
-"""Slot mode: a placeholder must not share a clause with a negation ("beträgt nicht …").
-"kein Riss erkannt" is the crack finding itself and not a negation of a number."""
 
 _SENTENCE_END = re.compile(r"[.!?](?=\s|$)|\n")
 _CLAUSE_END = re.compile(r"[.!?](?=\s|$)|[;\n,]|\bund\b|\bsowie\b|\bbzw\.|\boder\b")

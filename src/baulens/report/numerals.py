@@ -193,7 +193,8 @@ def _is_numeric_compound(word: str) -> bool:
         ordinal_stem = stem in _ORDINAL_STEMS or (
             stem.endswith("st") and parse_cardinal(stem[:-2]) is not None
         )
-        if rest.startswith("el") and ordinal_stem:
+        # only the fraction itself ("Drittel", "Zwanzigstel"), not "Erstellung", "erstellen"
+        if ordinal_stem and rest in {"el", "eln", "els"}:
             return True
     return False
 

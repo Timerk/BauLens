@@ -34,6 +34,8 @@ FREE = CONFIG.model_copy(update={"generation_mode": "free"})
     "die Rissklassifikation ist zu prüfen.",
     "Eine normgerechte Druckfestigkeitsprüfung an Bohrkernen kann die Prognose bestätigen.",
     "Einfach zugängliche Bereiche sollten zuerst begutachtet werden.",
+    # gemma3:4b, PB-001 of the laptop run: "Erstellung" was misread as "erst" + "el" (a fraction)
+    "Die Erstellung des Berichts ersetzt keine Begutachtung; Ersteller ist das Modell.",
 ])  # fmt: skip
 def test_accepts_narrative_without_numbers_or_findings(text: str) -> None:
     result = check_narrative_text(text)

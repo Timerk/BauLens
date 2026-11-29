@@ -10,8 +10,8 @@ probability gets as many decimals as needed to stay on the same side of the thre
 differ from it (0.4999 against 0.5 renders as ``49,99 %`` against ``50 %``).
 
 Each fact also carries a *role* (what the number is, e.g. ``point`` or ``lower``) used by the
-checker to bind a number to the words around it, and a *slot* name used by the slot mode, in
-which the model writes ``{druckfestigkeit}`` and code inserts ``61,9 MPa``.
+free-text checker to bind a number to the words around it, and a short stable name
+(``slot``, e.g. ``druckfestigkeit``) that identifies the fact in logs and tests.
 """
 
 import re

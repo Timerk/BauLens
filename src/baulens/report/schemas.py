@@ -194,7 +194,8 @@ class Attempt(_Model):
     schema_error: str | None = None
     violations: int | None = None
     raw_draft: dict[str, str] | None = Field(
-        default=None, description="Slot mode: the draft with placeholders, before rendering"
+        default=None,
+        description="The sections as the model returned them, before code findings were added",
     )
 
 
