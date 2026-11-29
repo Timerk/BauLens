@@ -5,17 +5,22 @@ predictions. **Default: no language model.** The results below show that 3–4 B
 not yet write acceptable narratives, so `report generate` and `generate_report` deliver the code
 findings with the template narrative unless the LLM narrative is chosen explicitly
 (`--narrative llm` or `narrative_source: llm`); that path is experimental, evaluated here and
-gated. The delivered report has two parts: **findings rendered by code** from the input,
-and a **short narrative** (assessment, limitations, recommendations) written by a small local
-language model. The narrative is checked to contain no numbers and no findings; if it fails
-the check, a template narrative is delivered instead, labelled as such. The architecture
+gated. A report has two parts: **findings rendered by code** from the input, and a **short
+narrative** (assessment, limitations, recommendations): by default the template's, on the
+experimental path written by a small local language model, checked for numbers and findings
+and replaced by the template narrative if it fails, labelled as such. The architecture
 decision is in [ADR 0004](../adr/0004-llm-pipeline.md).
 
-> **What is guaranteed, and what is not.** In a delivered report every number, unit, interval,
-> threshold comparison, crack decision, training-domain statement, identifier and date is
-> rendered by code from the input. The narrative is checked to contain no numerals and no
-> restated findings or comparisons. Whether the narrative's prose is true or sensible is *not*
-> verified; the code-inserted disclaimer requires review by a qualified engineer.
+> **What is guaranteed, and what is not.** The default report contains no model-written text:
+> every number, unit, interval, threshold comparison, crack decision, training-domain
+> statement, identifier and date is rendered by code from the input, with enough digits that a
+> nonzero value never shows as zero, signs are kept and distinct interval bounds stay
+> distinct. All text is escaped when rendered as Markdown. For the **experimental LLM
+> narrative**, the no-numbers and no-findings check is *best effort*: it covers the notations
+> listed under [Narrative check](#narrative-check) and has known limits (synonyms outside the
+> lexicon, number words of other languages, German words it does not know). It does not
+> claim completeness, and whether the narrative's prose is true or sensible is *not*
+> verified. The code-inserted disclaimer requires review by a qualified engineer.
 >
 > **What the numbers mean.** All rates are *checker detections on a fixed synthetic suite of
 > 28 cases*. With 28 cases per row, even a row with zero detections is compatible with a true
@@ -179,15 +184,22 @@ rejected gemma3 and qwen2.5 draft.
 
 [`narrative.py`](../../src/baulens/report/narrative.py), fail closed:
 
-1. **Typography first.** Unicode hyphens, minus signs and spaces are mapped to `-` and space,
-   zero-width characters and soft hyphens removed.
+1. **Check what is displayed.** Format and invisible characters (zero-width characters, soft
+   hyphens, the combining grapheme joiner, variation selectors) are removed, the text is
+   NFKC-normalised (decomposed umlauts are composed, fullwidth and compatibility characters
+   mapped), Unicode hyphens, minus signs and spaces are mapped, and Markdown or HTML markup
+   (`*`, `` ` ``, `#`, `<`, `|`, …) is a violation and is stripped before the numeral check, so
+   `z**wei**` reads as `zwei`.
 2. **Zero numerals.** The shared detector ([`numerals.py`](../../src/baulens/report/numerals.py))
    flags any numeric Unicode character (digits of any script, superscripts, circled numbers,
    Roman numeral characters, vulgar fractions), Roman numerals written with letters, and German
    number words in any capitalisation: cardinals, ordinals, fractions, multipliers, quantity
    nouns and numeric compounds ("zwölfprozentig", "Fünfzehntel", "dreistufig", "einjährig").
-   Allowed: the articles "ein/eine/…", lowercase "paar", "einfach", "einmal", "mehrfach",
-   "beide".
+   Any character with a Unicode numeric value counts (CJK `四`, Roman `Ⅴ`). In the narrative,
+   also every standalone Roman numeral letter (`V`, `X`) and every word that starts with a
+   number stem ("Zweifeldbrücke", "zweitgenannte"), except listed ordinary words ("Zweifel",
+   "Achtung"). Allowed: the articles "ein/eine/…", lowercase "paar", "einfach", "einmal",
+   "mehrfach", "beide".
 3. **No braces.** No placeholders or template syntax.
 4. **No restated findings or comparisons.** A fixed lexicon (`FINDINGS`) rejects crack
    decisions ("Riss", "erkannt", "rissfrei"), threshold vocabulary ("Schwelle", "Grenzwert",
@@ -199,7 +211,11 @@ rejected gemma3 and qwen2.5 draft.
 
 The findings section is the existing template machinery (`template_facts`): summary, strength
 (mix, age, point, interval, coverage, domain statement) and crack (image, probability,
-threshold, explicit comparison, decision, borderline note).
+threshold, explicit comparison, decision, borderline note). Values are rendered at full
+precision where needed (ratios are computed with 2000 significant digits; a nonzero value
+keeps its first significant digit; point and bounds share enough decimals to stay distinct),
+code-rendered sections have no model-text length limit, and if the template cannot be built
+at all a minimal labelled emergency report is delivered instead of an error.
 
 ## Free-text checker (baseline)
 

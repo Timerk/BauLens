@@ -72,10 +72,11 @@ use and no agent loop.
   `baulens report compare` re-records them.
 - Why narrative: four review rounds showed that any design in which the model writes or
   positions numbers is an open-ended attack surface for a pattern-based checker. In narrative
-  mode the numbers in a delivered report are rendered by code only; the narrative is checked
-  to contain no numbers and no findings; whether its prose is true is not verified. The
-  remaining check is small and fails closed (a finite lexicon), at the cost of rejecting some
-  harmless phrasing.
+  mode the numbers in a delivered report are rendered by code only. The default report
+  contains no model-written text; for the experimental LLM narrative the no-numbers and
+  no-findings check is best effort with documented limits, and whether its prose is true is
+  not verified. The check fails closed on what it knows (a finite lexicon and number
+  vocabulary), at the cost of rejecting some harmless phrasing.
 - The safety property is the code-rendered findings plus the gate, not the model: a model that
   ignores the rules produces template narratives, never delivered numbers of its own.
 - Moving to another server (llama.cpp server, vLLM on a GPU machine, a hosted API) means one
