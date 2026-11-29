@@ -168,10 +168,51 @@ def shown_decimals(value: Decimal, max_decimals: int) -> int:
     return max_decimals
 
 
+# Enough precision for any arithmetic on finite floats: a quotient of two of them has at most
+# about 640 integer digits, and its first significant digit lies at most about 650 places
+# after the decimal point.
+FULL_PRECISION = 2000
+
+
+def divide(numerator: Decimal, denominator: Decimal) -> Decimal:
+    """Exact enough quotient, independent of the ambient ``decimal`` context."""
+    with localcontext(prec=FULL_PRECISION):
+        return numerator / denominator
+
+
+def nonzero_decimals(value: Decimal, decimals: int) -> int:
+    """``decimals``, or more if a nonzero ``value`` would otherwise render as zero.
+
+    A nonzero value keeps at least its first significant digit, so its sign is preserved
+    (``-0.02`` renders as ``-0,02``, never as ``0,0``).
+    """
+    if value.is_zero() or not quantize(value, decimals).is_zero():
+        return decimals
+    return max(decimals, -value.adjusted())
+
+
+def distinct_decimals(values: list[Decimal], decimals: int) -> int:
+    """Common decimals at which no nonzero value renders as zero and values that differ
+    render differently (an interval's bounds and point keep their order and sign)."""
+    limit = max([decimals, *(exact_decimals(value) for value in values)])
+    for candidate in range(decimals, limit + 1):
+        shown = [quantize(value, candidate) for value in values]
+        nonzero = all(v.is_zero() or not s.is_zero() for v, s in zip(values, shown, strict=True))
+        distinct = all(
+            (a == b) == (sa == sb)
+            for i, (a, sa) in enumerate(zip(values, shown, strict=True))
+            for b, sb in zip(values[i + 1 :], shown[i + 1 :], strict=True)
+        )
+        if nonzero and distinct:
+            return candidate
+    return limit
+
+
 def format_de(value: Decimal, decimals: int, *, signed: bool = False) -> str:
     """German number format: decimal comma, typographic minus, no thousands separator."""
     rounded = quantize(value, decimals)
-    digits = f"{abs(rounded):.{decimals}f}".replace(".", ",")
+    with localcontext(prec=FULL_PRECISION):
+        digits = f"{rounded.copy_abs():.{decimals}f}".replace(".", ",")
     if rounded < 0:
         return f"{MINUS}{digits}"
     if signed and rounded > 0:
@@ -193,6 +234,7 @@ def _fact(
     *,
     signed: bool = False,
 ) -> Fact:
+    decimals = nonzero_decimals(value, decimals)
     shown = quantize(value, decimals)
     number = format_de(shown, decimals, signed=signed)
     if unit == "d":
@@ -253,7 +295,7 @@ def _mix_facts(mix: ConcreteMix) -> tuple[list[Fact], FactGroup]:
         "mix.water_cement_ratio",
         "w/z-Wert (Wasser/Zement, berechnet)",
         "ratio",
-        to_decimal(mix.water) / to_decimal(mix.cement),
+        divide(to_decimal(mix.water), to_decimal(mix.cement)),
         RATIO_DECIMALS,
         None,
         "wz_wert",
@@ -348,9 +390,12 @@ def _feature_facts(
 def _strength_facts(
     strength: StrengthPrediction, existing: list[Fact]
 ) -> tuple[list[Fact], FactGroup]:
+    bounds = [to_decimal(v) for v in (strength.lower_mpa, strength.point_mpa, strength.upper_mpa)]
+    interval_decimals = distinct_decimals(bounds, STRENGTH_DECIMALS)
+
     def mpa(field: str, label: str, role: str, value: float, slot: str) -> Fact:
         return _fact(
-            f"strength.{field}", label, role, to_decimal(value), STRENGTH_DECIMALS, "MPa", slot
+            f"strength.{field}", label, role, to_decimal(value), interval_decimals, "MPa", slot
         )
 
     point = mpa(
