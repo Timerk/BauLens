@@ -369,3 +369,21 @@ def test_cli_compare_from_committed_replays_has_no_misses() -> None:
         rows = load_results(run_dir / f"results_qwen2.5_3b__{mode}.jsonl")
         assert [row.status for row in rows] != ["replay_miss"]
         assert all(row.source == "replay" for row in rows)
+
+
+@pytest.mark.smoke
+def test_recording_one_mode_keeps_the_other_modes_replies(tmp_path: Path) -> None:
+    cases = load_cases(CASES_PATH)[:1]
+    config = _smoke_config(tmp_path)
+    factory = lambda _: _scripted_reply(cases)  # noqa: E731
+    run_comparison(config.model_copy(update={"compare_modes": ["free"]}), cases,
+                   models=["fake:1b"], client_factory=factory)  # fmt: skip
+    run_comparison(config.model_copy(update={"compare_modes": ["narrative"]}), cases,
+                   models=["fake:1b"], client_factory=factory)  # fmt: skip
+    versions = {
+        record.prompt_version for record in load_records(tmp_path / "replays" / "fake_1b.jsonl")
+    }
+    assert {
+        prompt_for(config, "free").prompt_version,
+        prompt_for(config, "narrative").prompt_version,
+    } <= versions

@@ -47,7 +47,13 @@ from baulens.report.metrics import (
 )
 from baulens.report.monitor import LoadMonitor
 from baulens.report.prompting import ChatMessage
-from baulens.report.replay import RecordingClient, ReplayRecord, replay_path, write_records
+from baulens.report.replay import (
+    RecordingClient,
+    ReplayRecord,
+    load_records,
+    replay_path,
+    write_records,
+)
 from baulens.report.schemas import LLMResponse, Mode, ReportResult, Source
 from baulens.schemas import InspectionInput
 
@@ -420,7 +426,15 @@ def run_comparison(
                 progress(f"{model}: unload failed: {error}")
             client.close()
         if record_replays and records and all_clean:
-            write_records(replay_path(project_path(config.replay_dir), model), records)
+            path = replay_path(project_path(config.replay_dir), model)
+            # Keep recorded replies of prompts (modes) not re-run in this invocation.
+            recorded = {record.prompt_version for record in records}
+            kept = [
+                record
+                for record in (load_records(path) if path.exists() else [])
+                if record.prompt_version not in recorded
+            ]
+            write_records(path, kept + records)
         elif record_replays and records:
             progress(f"{model}: errors, misses or partial reuse, replay file left unchanged")
     rows.append(run_template(cases, config, run_dir=run_dir))
