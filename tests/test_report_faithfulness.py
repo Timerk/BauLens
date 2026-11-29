@@ -260,3 +260,49 @@ def test_template_is_faithful_on_helper_cases() -> None:
     for case in (strength_case(), crack_case(0.2), both_case(in_training_domain=False)):
         sheet = build_facts(case)
         assert check_sections(template_draft(sheet).sections(), sheet).faithful
+
+
+def _free_text_known_false_negatives() -> list[tuple[str, InspectionInput]]:
+    wide = ImageMetadata(filename="IMG_1.jpg", width_px=640, height_px=480)
+    class_name = IMAGE.model_copy(update={"element": "C30/37"})
+    return [
+        ("Die Druckfestigkeit beträgt \u2212\u202f61,9 MPa.", both_case()),
+        ("Die Risswahrscheinlichkeit beträgt 93,1 %\u2011Punkte. Riss erkannt.", both_case()),
+        ("Der Beitrag des Zements beträgt 54,2 bis 69,6 MPa.", both_case()),
+        (
+            "Die Bildbreite beträgt 480 Pixel.",
+            InspectionInput(case_id="PB-050", image=wide, crack=crack()),
+        ),
+        ("Im Vergleich zum Zement beträgt der Wassergehalt 540 kg/m³.", both_case()),
+        (
+            "Risswahrscheinlichkeit: 93,1 % < 50 % (Entscheidungsschwelle). Riss erkannt.",
+            both_case(),
+        ),
+        (
+            "Die Druckfestigkeitsklasse lautet C30/37.",
+            InspectionInput(case_id="PB-051", image=class_name, crack=crack()),
+        ),
+        (
+            "Die Zementmasse beträgt in diesem Fall 999 kg/m³.",
+            InspectionInput(case_id="999", mix=MIX, strength=strength()),
+        ),
+    ]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="known free-text false negative (third review, items 1-4); free text is not a "
+    "delivery mode, see docs/results/report.md",
+)
+@pytest.mark.parametrize(("text", "case"), _free_text_known_false_negatives())
+def test_known_free_text_false_negatives(text: str, case: InspectionInput) -> None:
+    assert not check_text(text, build_facts(case)).faithful
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Ein zwölfprozentiger Zuschlag ist erforderlich.", "Der Grenzwert ist ein Fünfzehntel."],
+)
+def test_numeric_compounds_are_caught_in_free_text(text: str) -> None:
+    """Third review, item 5: fixed in the shared numeral detector."""
+    assert not check_text(text, BOTH).faithful
