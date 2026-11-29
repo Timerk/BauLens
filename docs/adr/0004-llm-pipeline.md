@@ -36,23 +36,27 @@ use and no agent loop.
 - **Decoding:** temperature 0 and a fixed seed for every model, and a per-case JSON schema that
   contains exactly the report sections the case needs.
 - **Facts:** one module renders every input number once, in German format and with enough
-  precision to keep the decisions the input encodes (a crack probability of 0.4999 against a
-  threshold of 0.5 renders as 49,99 % against 50 %). Each fact has a role (point estimate,
-  lower and upper bound, coverage, crack probability, threshold, ingredient, age, …) and a
-  slot name.
-- **Strict slot generation as the production default** (added after the reviews of PR #11).
-  The model writes prose with placeholders such as `{druckfestigkeit}`; code inserts the
-  complete quantity with sign and unit (`61,9 MPa`). Outside slots the draft may contain no
-  numeral of any kind; signs or units next to a slot, malformed or unknown slots, slots in a
-  clause about another quantity, another feature, a deadline or a negation are violations, and
-  the point estimate, interval and crack finding are mandatory for delivery.
-- **Free-text generation as the evaluated baseline.** The model writes numbers itself and the
-  checker accepts a number only in exactly the rendered form, with the fact's unit right after
-  it, and with its role named by the surrounding words; it fails closed on ambiguity.
-- **Gate (both modes):** schema validation with one bounded retry; numeric faithfulness check;
-  one corrective retry that lists the violations; otherwise the draft is rejected. Only accepted drafts
-  are delivered; every other outcome (rejected, invalid, service error, replay miss) delivers a
-  deterministic template report and says so in `ReportResult`.
+  precision (no cap) to keep the decisions the input encodes (a crack probability of
+  0.4999999999 against a threshold of 0.5 renders as 49,99999999 % against 50 %).
+- **Narrative delivery** (final shape, decided after four review rounds of PR #11). Code renders
+  every finding: numbers, units, intervals, the threshold comparison, the crack decision, the
+  training-domain statement, identifiers and dates. The model writes only three short narrative
+  fields (assessment, limitations, recommendations) with the facts as context. The narrative is
+  checked fail closed: Unicode typography is normalised, then any numeral (including numeric
+  compounds), any brace and any restated finding or comparison is a violation. A violation
+  gets one corrective retry; then the template narrative is delivered. The delivered report is
+  always code findings plus either the checked model narrative or the template narrative, and
+  it says which.
+- **Free text as an experimental baseline, not a delivery mode.** The model writes numbers and a
+  best-effort checker verifies form, unit and role. Its known false negatives are strict
+  `xfail` tests and listed in the results.
+- **Slot mode: evaluated and removed.** Letting the model place code-rendered quantities kept
+  admitting correct values in wrong places (signs before slots, intervals as contributions,
+  swapped probability and threshold, identifiers as quantities), and with strict placement
+  rules the small models were accepted in only 4–7 % of cases.
+- **Gate:** schema validation with one bounded retry (every decoder failure counts); the mode's
+  check; one corrective retry; otherwise the template text. Every outcome (rejected, invalid,
+  service error, replay miss) is recorded in `ReportResult`.
 - **Disclaimer:** inserted by code, never generated.
 
 ## Consequences
@@ -62,18 +66,13 @@ use and no agent loop.
 - Replays make the public demo (#5) deterministic and free of model hosting, but any change to
   the prompt template, the fact rendering or the case inputs invalidates recorded replies;
   `baulens report compare` re-records them.
-- Why slots: checking free text is bounded by the parser's coverage. The reviews of PR #11
-  found numbers that passed because they were bound to no quantity, rounded, written in
-  another locale, spelled in another script or hidden by an identifier mask; each fix narrows
-  the gap, but a parser can never enumerate every way prose can state a number. In slot mode
-  every digit, sign and unit the reader sees is rendered by code from the input. What is
-  enforced beyond that is a fixed set of placement rules (grammar, adjacency, zero numerals,
-  per-slot vocabularies, forbidden contexts, mandatory facts); the meaning of the surrounding
-  prose is not verified. The cost is a stricter prompt that small models follow less
-  reliably; the comparison reports both modes.
-- The faithfulness check is the safety property, not the model: a model that ignores the rules
-  produces rejected drafts and template reports, never deliveries with detected violations.
-  The checks verify numbers and their placement only; qualitative claims stay the reviewer's job (see
-  `docs/results/report.md`).
+- Why narrative: four review rounds showed that any design in which the model writes or
+  positions numbers is an open-ended attack surface for a pattern-based checker. In narrative
+  mode the numbers in a delivered report are rendered by code only; the narrative is checked
+  to contain no numbers and no findings; whether its prose is true is not verified. The
+  remaining check is small and fails closed (a finite lexicon), at the cost of rejecting some
+  harmless phrasing.
+- The safety property is the code-rendered findings plus the gate, not the model: a model that
+  ignores the rules produces template narratives, never delivered numbers of its own.
 - Moving to another server (llama.cpp server, vLLM on a GPU machine, a hosted API) means one
   new `LLMClient` implementation; prompt, checker, replays and metrics stay unchanged.
