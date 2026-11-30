@@ -1,4 +1,11 @@
-"""Inspection report: combine the current results, pick a source, show the checked draft."""
+"""Inspection report: combine the current results, pick a narrative source, show the report.
+
+The report has two parts, shown separately: the **findings** rendered by code from the input
+(every number), and a short **narrative** (assessment, limitations, recommendation) from the
+template or, experimentally, from a language model. All labels come from fields the API sets
+in code, never from report text. Report text is always rendered as escaped plain text inside
+an HTML block, so neither Markdown nor HTML written by a model can take effect.
+"""
 
 import html
 import json
@@ -14,8 +21,16 @@ from baulens_dashboard.client import (
     NumberVerdict,
     RecordedCase,
     Report,
+    ReportSection,
 )
-from baulens_dashboard.labels import REPLAY_LABEL, SOURCES, STATUS, VERDICTS, number
+from baulens_dashboard.labels import (
+    NARRATIVE_CHECK,
+    REPLAY_LABEL,
+    SOURCES,
+    STATUS,
+    VERDICTS,
+    number,
+)
 
 
 def inspection_input(case_id: str) -> dict[str, Any] | None:
@@ -33,15 +48,22 @@ def inspection_input(case_id: str) -> dict[str, Any] | None:
 
 
 def highlighted(text: str, section: str, checks: list[NumberVerdict]) -> str:
-    """HTML for a section with every checked number marked as verified or violating."""
+    """Escaped HTML for one section, with checked numbers marked as verified or violating.
+
+    Line breaks become ``<br>`` so the block never contains a blank line: inside an HTML
+    block, Markdown is then not interpreted at all.
+    """
     spans = sorted((c for c in checks if c["section"] == section), key=lambda c: c["start"])
     parts: list[str] = []
     cursor = 0
     for check in spans:
         if check["start"] < cursor or check["end"] > len(text):
             continue
+        if text[check["start"] : check["end"]] != check["text"]:
+            continue  # offsets that do not describe this text are not drawn
         css = "bl-ok" if check["status"] == "ok" else "bl-bad"
-        title = html.escape(f"{VERDICTS[check['status']]}: {check['reason']}", quote=True)
+        label = VERDICTS.get(check["status"], check["status"])
+        title = html.escape(f"{label}: {check['reason']}", quote=True)
         parts.append(html.escape(text[cursor : check["start"]]))
         parts.append(
             f'<mark class="{css}" title="{title}">'
@@ -49,7 +71,8 @@ def highlighted(text: str, section: str, checks: list[NumberVerdict]) -> str:
         )
         cursor = check["end"]
     parts.append(html.escape(text[cursor:]))
-    return "".join(parts).replace("\n", "<br>")
+    joined = "".join(parts).replace("\r\n", "\n").replace("\r", "\n")
+    return joined.replace("\n", "<br>")
 
 
 def _sources(llm_mode: str) -> list[str]:
@@ -69,25 +92,30 @@ def render(client: ApiClient, status: ComponentStatus | None, llm_mode: str) -> 
             f"- Rissbefund: {'übernommen' if 'crack' in st.session_state else '—'}"
         )
         source = st.radio(
-            "Quelle des Berichtstexts",
+            "Text für Bewertung, Einschränkungen und Empfehlung",
             _sources(llm_mode),
             format_func=lambda key: SOURCES[key],
             horizontal=False,
+            help="Die Befunde mit allen Zahlen erzeugt immer der Code aus den Eingaben.",
         )
         if llm_mode == "replay":
             st.caption("Live-Generierung ist in dieser Demo deaktiviert.")
         recorded: RecordedCase | None = None
+        model: str | None = None
         if source == "replay":
             st.warning(REPLAY_LABEL, icon=":material/history:")
             recorded = _recorded_case(client, status)
+            if recorded is not None and recorded["models"]:
+                model = st.selectbox("Aufgezeichnetes Modell", recorded["models"], key="model")
         elif source == "live":
-            st.caption("Ein lokales 3-4B-Modell braucht auf einer CPU 30–70 s pro Bericht.")
+            st.caption(
+                "Experimentell: Ein lokales 3-4B-Modell braucht auf einer CPU 30–70 s; "
+                "besteht sein Text die Prüfung nicht, wird der Vorlagentext ausgeliefert."
+            )
         # A replay can only serve a recorded case; the user's own results are never sent.
-        if source == "replay":
-            payload = recorded["case"] if recorded is not None else None
-        else:
-            payload = case
-        model = recorded["models"][0] if recorded is not None and recorded["models"] else None
+        payload = (
+            (recorded["case"] if recorded is not None else None) if source == "replay" else case
+        )
         key = json.dumps([payload, source, model], sort_keys=True, default=str)
         if st.session_state.get("report_key") != key:
             # A report is only shown for the exact inputs it was generated from.
@@ -95,11 +123,8 @@ def render(client: ApiClient, status: ComponentStatus | None, llm_mode: str) -> 
             st.session_state.pop("report_key", None)
         ready = status is not None and status["ready"]
         if not ready:
-            st.info(
-                "Das Berichtsmodul ist in dieser Version noch nicht verfügbar. "
-                "Die Eingaben, die übergeben würden, stehen unten.",
-                icon=":material/construction:",
-            )
+            detail = status["detail"] if status is not None else "keine Verbindung"
+            st.info(f"Das Berichtsmodul ist nicht verfügbar: {detail}", icon=":material/block:")
         elif payload is None and source == "replay":
             st.caption("Für Replay einen aufgezeichneten Fall wählen.")
         elif payload is None:
@@ -133,15 +158,32 @@ def _recorded_case(client: ApiClient, status: ComponentStatus | None) -> Recorde
         st.caption("Keine Aufzeichnungen vorhanden.")
         return None
     st.caption(
-        "Replays gibt es nur für aufgezeichnete Fälle; die eigenen Ergebnisse werden dafür "
-        "nicht verwendet."
+        "Replays gibt es nur für die aufgezeichneten Testfälle; die eigenen Ergebnisse werden "
+        "dafür nicht verwendet."
     )
     index = st.selectbox(
         "Aufgezeichneter Fall",
         range(len(cases)),
-        format_func=lambda i: f"{cases[i]['case']['case_id']} ({', '.join(cases[i]['models'])})",
+        format_func=lambda i: str(cases[i]["case"]["case_id"]),
     )
     return cases[index]
+
+
+def narrative_badge(report: Report) -> str:
+    """Source badge for the narrative, from code-set fields only."""
+    if report["replayed"]:
+        return ":orange-badge[:material/history: Replay · LLM experimentell]"
+    if report["experimental"]:
+        return ":orange-badge[:material/science: LLM experimentell]"
+    return ":gray-badge[:material/description: Vorlage]"
+
+
+def _section_block(section: ReportSection, checks: list[NumberVerdict]) -> None:
+    st.markdown(f"**{html.escape(section['title'])}**")
+    st.markdown(
+        f'<div class="bl-report">{highlighted(section["text"], section["name"], checks)}</div>',
+        unsafe_allow_html=True,
+    )
 
 
 def _result() -> None:
@@ -150,22 +192,35 @@ def _result() -> None:
     if report is None:
         st.caption("Noch kein Bericht erstellt.")
         return
-    if report["source"] == "replay":
+    if report["replayed"]:
         st.warning(REPLAY_LABEL, icon=":material/history:")
-    status = STATUS.get(report["status"], report["status"])
-    badge = "green" if report["status"] in {"accepted", "template"} else "orange"
-    st.markdown(
-        f":{badge}-badge[{status}] :gray-badge[{SOURCES[report['source']]}]"
-        + (f" :gray-badge[{report['model']}]" if report["model"] else "")
-        + f" :gray-badge[{number(report['latency_s'])} s]"
-    )
-    for section in report["sections"]:
-        st.markdown(f"**{section['title']}**")
-        st.markdown(
-            f'<div class="bl-report">'
-            f"{highlighted(section['text'], section['name'], report['checks'])}</div>",
-            unsafe_allow_html=True,
+    elif report["requested_source"] != "template" and report["fallback_used"]:
+        st.info(
+            "Der Modelltext wurde nicht ausgeliefert; der Bericht enthält den Vorlagentext.",
+            icon=":material/shield:",
         )
+    latency = "aufgezeichnete Laufzeit" if report["requested_source"] == "replay" else "Laufzeit"
+    badges = [
+        f":green-badge[{STATUS.get(report['status'], report['status'])}]"
+        if report["status"] in {"accepted", "template"}
+        else f":orange-badge[{STATUS.get(report['status'], report['status'])}]",
+        f":gray-badge[Prüfung des Narrativs: {NARRATIVE_CHECK[report['narrative_check']]}]",
+    ]
+    if report["model"]:
+        badges.append(f":gray-badge[{report['model']}]")
+    if report["requested_source"] != "template":
+        badges.append(f":gray-badge[{latency} {number(report['latency_s'])} s]")
+    st.markdown(" ".join(badges))
+
+    facts = [s for s in report["sections"] if s["origin"] == "code"]
+    narrative = [s for s in report["sections"] if s["origin"] != "code"]
+    with st.container(border=True):
+        st.markdown(":blue-badge[:material/fact_check: Befunde · von Code aus den Eingaben]")
+        for section in facts:
+            _section_block(section, report["checks"])
+    st.markdown(narrative_badge(report))
+    for section in narrative:
+        _section_block(section, report["checks"])
     st.caption(report["disclaimer"])
     st.caption(f"Herkunft: {report['provenance']}")
     if report["note"]:
@@ -182,13 +237,13 @@ def _result() -> None:
 def _checks(report: Report) -> None:
     checks = report["checks"]
     verified = sum(check["status"] == "ok" for check in checks)
-    with st.expander(f"Zahlenprüfung: {verified} von {len(checks)} Zahlen belegt"):
+    with st.expander(f"Prüfung: {verified} von {len(checks)} Angaben belegt"):
         st.dataframe(
             [
                 {
-                    "Zahl": check["text"],
+                    "Angabe": check["text"],
                     "Abschnitt": check["section"],
-                    "Ergebnis": VERDICTS[check["status"]],
+                    "Ergebnis": VERDICTS.get(check["status"], check["status"]),
                     "Belegt durch": ", ".join(check["matched_fields"]) or "—",
                 }
                 for check in checks
@@ -198,10 +253,17 @@ def _checks(report: Report) -> None:
         )
     rejected = report["rejected_violations"]
     if rejected:
-        st.error(
-            "Verworfener Modellentwurf – nicht belegte Zahlen:\n\n"
-            + "\n".join(
-                f"- „{item['text']}“ ({VERDICTS[item['status']]}): {item['reason']}"
-                for item in rejected
+        with st.expander(f"Verworfener Modelltext: {len(rejected)} Beanstandungen"):
+            st.dataframe(
+                [
+                    {
+                        "Abschnitt": item["section"],
+                        "Textstelle": item["text"],
+                        "Ergebnis": VERDICTS.get(item["status"], item["status"]),
+                        "Grund": item["reason"],
+                    }
+                    for item in rejected
+                ],
+                hide_index=True,
+                width="stretch",
             )
-        )

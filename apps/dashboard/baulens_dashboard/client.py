@@ -112,7 +112,7 @@ class NumberVerdict(TypedDict):
     start: int
     end: int
     text: str
-    status: Literal["ok", "invented", "misattributed", "inexact", "unbound"]
+    status: str  # "ok" or a violation kind such as "invented" or "restated"
     reason: str
     matched_fields: list[str]
 
@@ -121,14 +121,18 @@ class ReportSection(TypedDict):
     name: str
     title: str
     text: str
+    origin: Literal["code", "template", "llm_experimental"]
 
 
 class Report(TypedDict):
     case_id: str
-    source: Literal["live", "replay", "template"]
+    requested_source: Literal["live", "replay", "template"]
+    narrative_source: Literal["template", "llm_experimental"]
+    experimental: bool
+    replayed: bool
+    narrative_check: Literal["not_run", "passed", "failed", "no_output"]
     status: str
     model: str | None
-    generation_mode: str | None
     prompt_version: str | None
     sections: list[ReportSection]
     markdown: str

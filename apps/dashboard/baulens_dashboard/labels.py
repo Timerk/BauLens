@@ -46,17 +46,23 @@ DEFAULT_MIX: dict[str, float] = {
     "age_days": 28,
 }
 SOURCES: dict[str, str] = {
-    "live": "Live (lokales Sprachmodell)",
-    "replay": "Replay (aufgezeichnet)",
-    "template": "Vorlage (ohne Sprachmodell)",
+    "template": "Vorlage (Standard, ohne Sprachmodell)",
+    "replay": "Replay: aufgezeichneter LLM-Text (experimentell)",
+    "live": "Live: lokales Sprachmodell (experimentell)",
 }
 STATUS: dict[str, str] = {
-    "accepted": "Modellentwurf geprüft und übernommen",
-    "rejected": "Modellentwurf verworfen (Zahlen nicht belegt) – Vorlage ausgeliefert",
-    "invalid": "Modellantwort ungültig – Vorlage ausgeliefert",
-    "error": "Sprachmodell nicht erreichbar – Vorlage ausgeliefert",
-    "replay_miss": "Keine Aufzeichnung für diese Eingabe – Vorlage ausgeliefert",
+    "accepted": "LLM-Text geprüft und übernommen",
+    "rejected": "LLM-Text verworfen – Vorlagentext",
+    "invalid": "Modellantwort ungültig – Vorlagentext",
+    "error": "Sprachmodell nicht verfügbar – Vorlagentext",
+    "replay_miss": "Keine Aufzeichnung für diese Eingabe – Vorlagentext",
     "template": "Vorlagenbericht",
+}
+NARRATIVE_CHECK: dict[str, str] = {
+    "not_run": "nicht nötig",
+    "passed": "bestanden",
+    "failed": "nicht bestanden",
+    "no_output": "kein Modelltext",
 }
 VERDICTS: dict[str, str] = {
     "ok": "belegt",
@@ -64,6 +70,7 @@ VERDICTS: dict[str, str] = {
     "misattributed": "falsch zugeordnet",
     "inexact": "ungenau",
     "unbound": "nicht zuordenbar",
+    "restated": "Befund im Freitext",
 }
 
 # Palette: one calm accent, a warm neutral and two signal colours.

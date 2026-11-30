@@ -87,35 +87,56 @@ PREDICTION = {
     "model_name": "Histogram GBM",
     "model_version": "s1",
 }
-REPORT = {
-    "case_id": "PB-001",
-    "source": "replay",
-    "status": "accepted",
-    "model": "llama3.2:3b",
-    "generation_mode": "slots",
-    "prompt_version": "report_slots_v1",
-    "sections": [
-        {"name": "druckfestigkeit", "title": "Druckfestigkeit", "text": "Prognose 51,2 MPa."}
-    ],
-    "markdown": "# Prüfberichtsentwurf PB-001\n",
-    "disclaimer": "Hinweis: kein Prüfbericht.",
-    "provenance": "Aufgezeichnete Modellausgabe (Replay)",
-    "checks": [
-        {
-            "section": "druckfestigkeit",
-            "start": 9,
-            "end": 13,
-            "text": "51,2",
-            "status": "ok",
-            "reason": "point estimate",
-            "matched_fields": ["strength.point_mpa"],
-        }
-    ],
-    "rejected_violations": [],
-    "latency_s": 0.0,
-    "fallback_used": False,
-    "note": None,
-}
+
+
+def report_for(source: str, *, injected: str = "") -> dict[str, Any]:
+    """A report envelope as the API returns it for ``source``."""
+    experimental = source != "template"
+    narrative = "Das Modell empfiehlt eine Prüfung." + injected
+    return {
+        "case_id": "PB-001",
+        "requested_source": source,
+        "narrative_source": "llm_experimental" if experimental else "template",
+        "experimental": experimental,
+        "replayed": source == "replay",
+        "narrative_check": "passed" if experimental else "not_run",
+        "status": "accepted" if experimental else "template",
+        "model": "gemma3:4b" if experimental else None,
+        "prompt_version": "report-narrative-v1+7226e683",
+        "sections": [
+            {
+                "name": "druckfestigkeit",
+                "title": "Druckfestigkeit",
+                "text": "Prognose 51,2 MPa.",
+                "origin": "code",
+            },
+            {
+                "name": "empfehlung",
+                "title": "Empfehlung",
+                "text": narrative,
+                "origin": "llm_experimental" if experimental else "template",
+            },
+        ],
+        "markdown": "# Prüfberichtsentwurf PB-001\n",
+        "disclaimer": "Hinweis: kein Prüfbericht.",
+        "provenance": "Befunde aus den Eingabedaten, von Code erzeugt",
+        "checks": [
+            {
+                "section": "druckfestigkeit",
+                "start": 9,
+                "end": 17,
+                "text": "51,2 MPa",
+                "status": "ok",
+                "reason": "point estimate",
+                "matched_fields": ["strength.point_mpa"],
+            }
+        ],
+        "rejected_violations": [],
+        "latency_s": 41.0 if experimental else 0.0,
+        "fallback_used": False,
+        "note": None,
+    }
+
 
 Handler = Callable[[httpx.Request], httpx.Response]
 
@@ -159,7 +180,12 @@ def api(
                 if report_ready
                 else (503, {"detail": "report module not available"})
             ),
-            ("POST", "/api/v1/report"): (200, REPORT),
+            ("POST", "/api/v1/report"): (
+                200,
+                report_for(json.loads(request.content or b"{}").get("source", "template"))
+                if request.method == "POST" and request.url.path == "/api/v1/report"
+                else {},
+            ),
         }
         status, body = routes.get((request.method, request.url.path), (404, {"detail": "nope"}))
         return httpx.Response(status, json=body)
@@ -275,12 +301,19 @@ def test_app_labels_replays_unmistakably(mocked_api: Callable[..., list[httpx.Re
     mocked_api(report_ready=True, llm_mode="replay")
     app = _app().run()
     report_source = app.radio[-1]
-    assert report_source.options == ["Vorlage (ohne Sprachmodell)", "Replay (aufgezeichnet)"]
+    assert report_source.options == [
+        "Vorlage (Standard, ohne Sprachmodell)",
+        "Replay: aufgezeichneter LLM-Text (experimentell)",
+    ]
     report_source.set_value("replay").run()
     assert REPLAY_LABEL in [warning.value for warning in app.warning]
     next(button for button in app.button if button.label == "Bericht erstellen").click().run()
     assert not app.exception
     assert [warning.value for warning in app.warning].count(REPLAY_LABEL) == 2
+    badges = " ".join(m.value for m in app.markdown)
+    assert "Replay · LLM experimentell" in badges
+    assert "Befunde · von Code aus den Eingaben" in badges
+    assert "aufgezeichnete Laufzeit" in badges
 
 
 def test_app_explains_an_unreachable_api(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -334,3 +367,39 @@ def test_replay_requires_a_recorded_case(mocked_api: Callable[..., list[httpx.Re
     app.radio[-1].set_value("replay").run()
     assert _button(app, "Bericht erstellen").disabled
     assert not any(r.url.path == "/api/v1/report" for r in seen)
+
+
+def test_template_report_is_badged_as_template(
+    mocked_api: Callable[..., list[httpx.Request]],
+) -> None:
+    seen = mocked_api(report_ready=True)
+    app = _app().run()
+    _button(app, "Festigkeit prognostizieren").click().run()
+    _button(app, "Bericht erstellen").click().run()
+    assert not app.exception
+    sent = json.loads(next(r for r in seen if r.url.path == "/api/v1/report").content)
+    assert sent["source"] == "template" and "model" not in sent
+    badges = " ".join(m.value for m in app.markdown)
+    assert ":material/description: Vorlage" in badges
+    assert "LLM experimentell" not in badges
+    assert REPLAY_LABEL not in [w.value for w in app.warning]
+
+
+def test_report_text_is_escaped_and_never_markdown() -> None:
+    text = "**fett** [Link](https://example.org) <script>x</script>\n\n# Titel"
+    rendered = highlighted(text, "empfehlung", [])
+    assert "<script>" not in rendered and "&lt;script&gt;" in rendered
+    assert "\n" not in rendered  # no blank line can end the HTML block
+    assert "**fett** [Link](https://example.org)" in rendered
+
+
+def test_checks_with_foreign_offsets_are_not_drawn() -> None:
+    check = {
+        "section": "s",
+        "start": 0,
+        "end": 4,
+        "text": "99,0",
+        "status": "invented",
+        "reason": "x",
+    }
+    assert "<mark" not in highlighted("Text ohne Zahl", "s", [check])  # type: ignore[list-item]
