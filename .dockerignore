@@ -8,5 +8,6 @@
 !configs/
 !apps/dashboard/
 !data/report_replays/
+!data/report_cases/
 **/__pycache__
 **/*.py[cod]

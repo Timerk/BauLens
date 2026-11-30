@@ -42,8 +42,9 @@ flowchart LR
   status, duration; no bodies or file names).
 - **Dashboard.** Streamlit reads `BAULENS_API_URL` and calls the API with `httpx`. It does
   not import model code, so its image contains no PyTorch.
-- **Modes.** `BAULENS_LLM_MODE=live` lets the API call Ollama. `replay`, used by the demo
-  Compose override, refuses live requests with 403 and serves recorded output only.
+- **Modes.** `BAULENS_LLM_MODE=live` lets the API call Ollama. `replay`, used by the
+  Compose `demo` profile, refuses live requests with 403; reports then use the template
+  narrative, or a recorded experimental narrative for the recorded test cases.
 
 ## Endpoints
 
@@ -53,8 +54,8 @@ flowchart LR
 | `GET /api/v1/models` | – | versions, test metrics, training-domain ranges |
 | `POST /api/v1/strength/predict` | `ConcreteMix` | `StrengthPrediction` |
 | `POST /api/v1/cracks/predict?gradcam=true` | multipart `file` (JPEG/PNG ≤ 10 MB) | `CrackPrediction`, `ImageMetadata`; with `gradcam=true` an upright preview and a Grad-CAM overlay of the same size |
-| `POST /api/v1/report` | `InspectionInput`, `source` (`live`/`replay`/`template`) | report envelope with checks |
-| `GET /api/v1/report/cases` | – | recorded cases that `replay` can serve |
+| `POST /api/v1/report` | `InspectionInput`, `source` (`template` default, or `live`/`replay` for the experimental LLM narrative), optional `model` | sections with their origin (code / template / LLM), labels, checks of the delivered text, rejected-candidate violations |
+| `GET /api/v1/report/cases` | – | recorded test cases that `replay` can serve, with their models (default model first) |
 
 The interactive OpenAPI documentation is served at `/api/v1/docs`.
 
@@ -67,8 +68,21 @@ artifact paths or exception text; the cause is logged server-side under the requ
 
 ## Report flow
 
-The report endpoint answers 503 until the report module (Milestone 4) is wired into
-[`report_service.py`](../src/baulens/api/report_service.py). The intended flow:
+[`report_service.py`](../src/baulens/api/report_service.py) adapts
+[`baulens.report`](../src/baulens/report/) (design and evaluation in
+[ADR 0004](adr/0004-llm-pipeline.md) and [report results](results/report.md)). Code renders
+every finding (numbers, comparisons, decisions); only the short narrative (assessment,
+limitations, recommendation) can come from a model, and only on explicit request:
+
+| `source` | Narrative | Model call | Label in the response and dashboard |
+| --- | --- | --- | --- |
+| `template` (default) | template text | none | `narrative_source=template` |
+| `live` | experimental, checked for numbers and findings; template if it fails | Ollama, one slot (429 when busy), total deadline `live_deadline_s` | `llm_experimental` if delivered |
+| `replay` | recorded experimental narrative of a recorded case; template if it failed or no recording exists | none (fresh replay client per request) | `llm_experimental` and `replayed`, "Aufgezeichnete Ausgabe – keine Live-Generierung" |
+
+The report module's free-text mode is evaluation-only and cannot be requested through the
+API. Checks in the response are recomputed on the delivered text; violations of a rejected
+model narrative are returned separately and refer to that candidate's text.
 
 ```mermaid
 sequenceDiagram
@@ -87,15 +101,16 @@ sequenceDiagram
         A-->>D: 403 live generation disabled
     else
         A->>R: generate(request) in threadpool
+        R->>R: render findings from the input (code)
         opt source = live or replay
-            R->>L: draft request (slots mode)
-            L-->>R: JSON draft
+            R->>L: narrative request (narrative mode)
+            L-->>R: JSON narrative
+            R->>R: check: no numbers, no restated findings
+            Note over R: a narrative that fails is never delivered;<br/>the template narrative is used instead
         end
-        R->>R: numeric faithfulness check
-        Note over R: a draft with an unsupported number is never delivered;<br/>the deterministic template is returned instead
-        R-->>A: ReportResponse (status, source, checks, latency)
+        R-->>A: ReportResponse (sections with origin, labels, checks)
         A-->>D: 200 ReportResponse
-        D-->>U: German draft, verified numbers highlighted,<br/>replays labelled "Aufgezeichnete Ausgabe"
+        D-->>U: findings block, narrative with source badge,<br/>replays labelled "Aufgezeichnete Ausgabe"
     end
 ```
 

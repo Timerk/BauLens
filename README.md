@@ -11,8 +11,8 @@ is an evaluated, gated, experimental opt-in ([results](docs/results/report.md)).
 ## Run locally
 
 The API loads trained models from `artifacts/`; weights are not in git. Train them first with
-`make data strength cracks` (roughly 20 min for strength and 45 min for the crack model on a laptop CPU). Without
-them the API still starts and reports the missing components in `/health` and the dashboard.
+`make data strength cracks` (roughly 20 min for strength and 45 min for the crack model on a
+laptop CPU). Without them the API still starts and reports the missing components in `/health` and the dashboard.
 
 With uv, in two terminals:
 
@@ -24,13 +24,15 @@ cd apps/dashboard && uv run --locked streamlit run app.py   # http://localhost:8
 With Docker Compose (artifacts are mounted read-only from `./artifacts`):
 
 ```sh
-docker compose up --build                  # API, dashboard and Ollama (live report drafts)
-docker compose -f docker-compose.yml -f docker-compose.demo.yml up --build   # demo: no Ollama
+docker compose --profile demo up --build   # API and dashboard, no language model
+docker compose --profile live up --build   # adds Ollama for the experimental LLM narrative
 ```
 
-The full stack runs a one-shot `ollama-pull` service that downloads `BAULENS_LLM_MODEL`
-(default `qwen2.5:3b`) into a named volume. The demo override sets `BAULENS_LLM_MODE=replay`:
-live generation is refused and only recorded report output is served, labelled as such. See
+Reports always contain findings rendered by code; the narrative is the template text by
+default (see [report results](docs/results/report.md)). In the `demo` profile live generation
+is refused, and recorded experimental narratives can be replayed for the recorded test cases,
+labelled as replays. The `live` profile pulls `BAULENS_LLM_MODEL` (default `gemma3:4b`) into a
+named volume with a one-shot `ollama-pull` service. See
 [docs/architecture.md](docs/architecture.md) for the components and request flow.
 
 ## Development

@@ -66,7 +66,7 @@ def outcomes() -> dict[str, tuple[RecordedCase, ReportResponse]]:
 def test_recorded_cases_come_from_the_manifest_and_narrative_recordings() -> None:
     cases = service().recorded_cases()
     assert len(cases) == 28
-    assert all(MODEL in case.models for case in cases)
+    assert all(case.models[0] == MODEL for case in cases)  # default model first
 
 
 def test_template_is_the_default_and_calls_no_model() -> None:

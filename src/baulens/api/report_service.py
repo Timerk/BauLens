@@ -231,7 +231,9 @@ def _load_recordings(config: ReportConfig) -> _Recordings:
     directory = project_path(config.replay_dir)
     records: dict[str, list[ReplayRecord]] = {}
     digests: dict[str, set[str]] = {}
-    for model in config.models:
+    # The configured default model first, so clients can offer it as the preselection.
+    ordered = sorted(config.models, key=lambda model: model != config.default_model)
+    for model in ordered:
         path = replay_path(directory, model)
         if not path.exists():
             continue

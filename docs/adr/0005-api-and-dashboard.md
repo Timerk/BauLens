@@ -21,17 +21,22 @@ with forms, charts and file upload and needs no separate frontend build.
 
 Put the report generator behind an adapter (`baulens.api.report_service`) with an
 API-owned response envelope. The dashboard therefore does not depend on the report module's
-internal result types, and the API can ship before that module is merged.
+internal result types. The adapter serves the template narrative by default and the
+experimental LLM narrative only on explicit request (ADR 0004); labels such as
+`narrative_source`, `experimental` and `replayed` are separate fields set by code, so a
+client never has to infer them from report text.
 
 Ship the stack with Docker Compose: `api`, `dashboard` and the official `ollama` image with
 a named model volume. Model weights are mounted read-only from `./artifacts` rather than
-baked into images or committed. A demo override (`docker-compose.demo.yml`) sets
-`BAULENS_LLM_MODE=replay` and drops the Ollama service: the API then refuses live
-generation with 403 and serves recorded model output, which the dashboard labels as
-"Aufgezeichnete Ausgabe – keine Live-Generierung". This keeps a public demo honest and
-cheap: no one sees a recorded reply presented as a live one.
+baked into images or committed. Two profiles: `demo` runs the API and dashboard without
+Ollama and with `BAULENS_LLM_MODE=replay`, so live generation is refused with 403 and reports
+use the template narrative or, for the recorded test cases, a recorded experimental
+narrative that the dashboard labels "Aufgezeichnete Ausgabe – keine Live-Generierung";
+`live` adds Ollama. This keeps a public demo honest and cheap: no one sees a recorded reply
+presented as a live one.
 
 Consequences: the API image carries the full ML stack (~2 GB, mostly PyTorch for Grad-CAM;
 the package has one dependency set, so Streamlit is installed there too). A public demo
-still needs a way to obtain the model weights, which this decision leaves open. Live
-reports take tens of seconds on a CPU and block one threadpool worker each.
+still needs a way to obtain the model weights, which this decision leaves open. A live
+narrative takes tens of seconds on a CPU; the API runs one at a time (429 otherwise) under
+a total deadline, so live requests cannot exhaust the inference threadpool.
