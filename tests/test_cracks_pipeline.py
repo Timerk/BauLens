@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import onnx
 import pandas as pd
 import pytest
 import torch
@@ -25,7 +26,8 @@ from baulens.cracks import export as export_module
 from baulens.cracks.inference import CrackClassifier, overlay_heatmap
 from baulens.cracks.metadata import load_published
 from baulens.data.synthetic import make_synthetic_cracks
-from baulens.models import fetch_models, pack_models
+from baulens.models import BundleError, fetch_models, pack_models
+from baulens.paths import PROJECT_ROOT
 from baulens.schemas import CrackPrediction
 
 runner = CliRunner()
@@ -170,17 +172,94 @@ def _copy_run(smoke_run: SmokeRun, destination: Path, **overrides: object) -> Pa
 
 
 @pytest.mark.smoke
+def test_sanitize_existing_generation_preserves_graph_weights_and_test_predictions(
+    smoke_run: SmokeRun, tmp_path: Path
+) -> None:
+    root = tmp_path / "cracks"
+    config_path = _copy_run(smoke_run, root)
+    model_dir = root / "model"
+    original = load_published(model_dir, require_onnx=True)
+    assert original.onnx is not None
+    assert "model_dir" not in original.metadata.training
+    assert original.metadata.config["data_dir"] is None  # synthetic data outside the checkout
+
+    # Recreate the annotations and absolute paths in a pre-sanitization generation.
+    model = onnx.load_from_string(original.onnx)
+    leak = r"C:\Users\example\torch\export.py"
+    annotated = (
+        model,
+        model.graph,
+        model.graph.node[0],
+        model.graph.input[0],
+        model.graph.output[0],
+        model.graph.value_info[0],
+        model.graph.initializer[0],
+    )
+    for proto in annotated:
+        assert not proto.doc_string and not proto.metadata_props
+        proto.doc_string = leak
+        proto.metadata_props.add(key="exporter_trace", value=leak)
+    old_graph = model.SerializeToString()
+    old_metadata = original.metadata.model_dump()
+    old_metadata["training"]["model_dir"] = str(model_dir)
+    old_metadata["config"]["nested"] = {
+        "local": "/home/example/old-checkout/data",
+        "project": str(PROJECT_ROOT / "artifacts" / "cracks"),
+    }
+    old_metadata["onnx"]["sha256"] = hashlib.sha256(old_graph).hexdigest()
+    old_dir = original.directory
+    (old_dir / "model.onnx").write_bytes(old_graph)
+    artifacts.write_json_atomic(old_dir / "metadata.json", old_metadata)
+    manifest_file = old_dir / artifacts.MANIFEST_FILE
+    manifest = json.loads(manifest_file.read_bytes())
+    for name in ("metadata.json", "model.onnx"):
+        manifest[name] = hashlib.sha256((old_dir / name).read_bytes()).hexdigest()
+    artifacts.write_json_atomic(manifest_file, manifest)
+    with pytest.raises(BundleError, match=r"absolute local path.*re-export"):
+        pack_models(("cracks",), tmp_path / "dirty", artifacts_dir=tmp_path)
+
+    frame = pd.read_csv(root / "splits" / "manifest.csv")
+    images = []
+    for image_path in frame.loc[frame["split"] == "test", "path"]:
+        with Image.open(smoke_run.data_dir / image_path) as image:
+            images.append(image.convert("RGB"))
+    before = CrackClassifier.load(model_dir, "onnx").predict_proba(images)
+
+    result = runner.invoke(
+        app, ["cracks", "export", "--sanitize-existing", "--config", str(config_path)]
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    clean = load_published(model_dir, require_onnx=True)
+    assert clean.directory != old_dir
+    assert (old_dir / "model.onnx").read_bytes() == old_graph
+    assert clean.weights == original.weights
+    assert clean.onnx == original.onnx
+    assert clean.metadata.onnx["derived_from_generation"] == old_dir.name
+    assert clean.metadata.onnx["labels_identical"] is True
+    assert clean.metadata.onnx["max_abs_diff_logit"] <= smoke_run.config.parity_tolerance
+    assert clean.metadata.onnx["max_abs_diff_probability"] <= smoke_run.config.parity_tolerance
+    assert "model_dir" not in clean.metadata.training
+    assert clean.metadata.config["nested"] == {"local": None, "project": "artifacts/cracks"}
+    for field in ("weights_sha256", "data_checksum", "split_checksum", "metrics", "threshold"):
+        assert getattr(clean.metadata, field) == getattr(original.metadata, field)
+    after = CrackClassifier.load(model_dir, "onnx").predict_proba(images)
+    np.testing.assert_array_equal(after, before)
+    pack_models(("cracks",), tmp_path / "clean", artifacts_dir=tmp_path)
+
+
+@pytest.mark.smoke
 def test_evaluate_export_and_benchmark_refuse_a_different_split(
     smoke_run: SmokeRun, tmp_path: Path
 ) -> None:
     config_path = _copy_run(smoke_run, tmp_path / "reseeded", seed=43)
-    for command, message in (
-        ("evaluate", "Evaluation refused"),
-        ("export", "Export error"),
-        ("benchmark", "Benchmark refused"),
+    for commands, message in (
+        (["evaluate"], "Evaluation refused"),
+        (["export"], "Export error"),
+        (["export", "--sanitize-existing"], "Export error"),
+        (["benchmark"], "Benchmark refused"),
     ):
-        result = runner.invoke(app, ["cracks", command, "--config", str(config_path)])
-        assert result.exit_code == 1, command
+        result = runner.invoke(app, ["cracks", *commands, "--config", str(config_path)])
+        assert result.exit_code == 1, commands
         assert message in result.stderr
         assert "split checksum" in result.stderr
 

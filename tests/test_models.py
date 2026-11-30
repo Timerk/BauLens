@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import pickle
 import stat
 from collections.abc import AsyncIterator, Callable
 from functools import partial
@@ -12,10 +13,12 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 from zlib import crc32
 
 import httpx
+import onnx
 import pytest
 from typer.testing import CliRunner
 
 from baulens import models, models_cli
+from baulens.artifacts import MANIFEST_FILE
 from baulens.cli import app
 from baulens.config import load_config
 from baulens.models import BundleError, ReleaseManifest, fetch_models, pack_models
@@ -100,6 +103,56 @@ def test_pack_refuses_corrupt_current_generation(strength_generation: Path, tmp_
     with pytest.raises(BundleError, match=r"SHA-256 mismatch for pipeline\.joblib"):
         pack_models(("strength",), out, artifacts_dir=tmp_path / "trained")
     assert not list(out.glob("*.zip"))
+
+
+def _assert_pack_refuses_path(
+    strength_generation: Path, tmp_path: Path, filename: str, content: bytes
+) -> None:
+    (strength_generation / filename).write_bytes(content)
+    manifest_file = strength_generation / MANIFEST_FILE
+    manifest = json.loads(manifest_file.read_bytes())
+    manifest[filename] = sha256(content).hexdigest()
+    write_json(manifest_file, manifest)
+
+    out = tmp_path / "bundles"
+    with pytest.raises(BundleError, match=rf"absolute local path in {filename}.*re-export"):
+        pack_models(("strength",), out, artifacts_dir=tmp_path / "trained")
+    assert not list(out.glob("*.zip"))
+
+
+@pytest.mark.parametrize(
+    ("filename", "content"),
+    [
+        ("notes.txt", rb"export from D:\work\project"),
+        ("notes.txt", b"export from Z:/work/project"),
+        ("notes.txt", rb"export from \Users\example\project"),
+        ("notes.txt", b"export from /home/example/project"),
+        ("notes.txt", "from /Users/example/project".encode("utf-16")),
+        ("notes.json", rb'{"config":{"\u002fhome\u002fexample":true}}'),
+    ],
+)
+def test_pack_refuses_absolute_paths_in_generation_files(
+    strength_generation: Path, tmp_path: Path, filename: str, content: bytes
+) -> None:
+    _assert_pack_refuses_path(strength_generation, tmp_path, filename, content)
+
+
+def test_pack_reads_nested_onnx_strings(strength_generation: Path, tmp_path: Path) -> None:
+    constant = onnx.helper.make_node("Constant", [], ["output"], value_string=b"/home/example/path")
+    nested = onnx.helper.make_graph([constant], "nested", [], [])
+    conditional = onnx.helper.make_node("If", ["condition"], ["output"], then_branch=nested)
+    graph = onnx.helper.make_graph([conditional], "outer", [], [])
+    content = onnx.helper.make_model(graph).SerializeToString()
+    _assert_pack_refuses_path(strength_generation, tmp_path, "extra.onnx", content)
+
+
+def test_pack_reads_strings_in_torch_archive(strength_generation: Path, tmp_path: Path) -> None:
+    archive_path = tmp_path / "checkpoint.pt"
+    with ZipFile(archive_path, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("archive/data.pkl", pickle.dumps({"source": r"D:\code\checkpoint"}))
+    _assert_pack_refuses_path(
+        strength_generation, tmp_path, archive_path.name, archive_path.read_bytes()
+    )
 
 
 def test_fetch_release_is_idempotent_and_rejects_bad_archive_digest(

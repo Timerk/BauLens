@@ -21,7 +21,7 @@ from baulens.artifacts import (
 from baulens.config import CracksConfig
 from baulens.cracks.model import Architecture
 from baulens.cracks.splits import data_checksum, split_checksum, split_settings
-from baulens.paths import PROJECT_ROOT, project_path
+from baulens.paths import PROJECT_ROOT, portable_config, project_path
 
 MODEL_FILE = "model.pt"
 ONNX_FILE = "model.onnx"
@@ -79,7 +79,12 @@ class ModelMetadata(BaseModel):
         return cls.model_validate_json(content)
 
     def dump(self) -> bytes:
-        return (self.model_dump_json(indent=2) + "\n").encode()
+        training = self.training.copy()
+        training.pop("model_dir", None)
+        portable = self.model_copy(
+            update={"training": training, "config": portable_config(self.config)}
+        )
+        return (portable.model_dump_json(indent=2) + "\n").encode()
 
 
 @dataclass(frozen=True)
@@ -111,7 +116,12 @@ def load_published(model_dir: Path, *, require_onnx: bool = False) -> PublishedM
 
 
 def publish_model(
-    model_dir: Path, metadata: ModelMetadata, weights: bytes, onnx_graph: bytes | None = None
+    model_dir: Path,
+    metadata: ModelMetadata,
+    weights: bytes,
+    onnx_graph: bytes | None = None,
+    *,
+    expected_current: str | None = None,
 ) -> Path:
     """Publish weights, metadata and optionally a graph together as one new generation."""
     metadata.weights_sha256 = sha256(weights).hexdigest()
@@ -122,7 +132,7 @@ def publish_model(
         if onnx_graph is not None:
             (staging / ONNX_FILE).write_bytes(onnx_graph)
         (staging / METADATA_FILE).write_bytes(metadata.dump())
-        return publish_generation(staging, model_dir)
+        return publish_generation(staging, model_dir, expected_current=expected_current)
 
 
 def file_sha256(path: Path) -> str:

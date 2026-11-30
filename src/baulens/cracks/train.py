@@ -462,7 +462,7 @@ def _train(config: CracksConfig, paths: RunPaths) -> TrainResult:
         torchvision_version=torchvision.__version__,
         created_at=created.isoformat(timespec="seconds"),
         training=training,
-        config=config.model_dump(mode="json"),
+        config=config.model_dump(),
     )
     # Weights, their digest and the split/input provenance are published as one generation.
     publish_model(paths.model_dir, metadata, weights.getvalue())
