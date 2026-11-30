@@ -18,15 +18,15 @@ from typer.testing import CliRunner
 from baulens.api import create_app
 from baulens.api.models import (
     ComponentStatus,
-    NumberVerdict,
     RecordedCase,
     ReportRequest,
     ReportResponse,
-    ReportSection,
 )
+from baulens.api.report_service import to_response
 from baulens.api.uploads import UploadRejectedError, decode_image, to_rgb
 from baulens.cli import app as cli_app
 from baulens.config import ApiConfig, Settings, load_config
+from baulens.report import generate_template
 from baulens.schemas import CrackPrediction, ImageMetadata, StrengthPrediction
 
 V1 = "/api/v1"
@@ -80,32 +80,7 @@ class FakeReportService:
 
     def generate(self, request: ReportRequest) -> ReportResponse:
         self.requests.append(request)
-        text = "Die Wahrscheinlichkeit beträgt 0,97."
-        return ReportResponse(
-            case_id=request.case.case_id,
-            source=request.source,
-            status="template",
-            model=None,
-            generation_mode=None,
-            prompt_version=None,
-            sections=[ReportSection(name="rissbefund", title="Rissbefund", text=text)],
-            markdown=f"## Rissbefund\n\n{text}\n",
-            disclaimer="Hinweis",
-            provenance="Vorlage",
-            checks=[
-                NumberVerdict(
-                    section="rissbefund",
-                    start=31,
-                    end=35,
-                    text="0,97",
-                    status="ok",
-                    reason="matches",
-                    matched_fields=["crack.crack_probability"],
-                )
-            ],
-            latency_s=0.0,
-            fallback_used=False,
-        )
+        return to_response(request, request.case, generate_template(request.case))
 
 
 @pytest.fixture(scope="module")
@@ -126,15 +101,12 @@ def upload(
 
 def test_health_reports_each_component(client: TestClient) -> None:
     body = client.get(f"{V1}/health").json()
-    assert body["status"] == "degraded"  # report module not wired yet
+    assert body["status"] == "ok"
     assert body["components"]["strength"]["ready"]
     assert body["components"]["cracks"]["model_version"] == "resnet18-test"
-    assert body["components"]["report"] == {
-        "ready": False,
-        "detail": "report module not available (Milestone 4 is not merged yet)",
-        "model_name": None,
-        "model_version": None,
-    }
+    report = body["components"]["report"]
+    assert report["ready"]
+    assert report["detail"].startswith("template narrative by default")
 
 
 def test_models_lists_training_ranges_and_metrics(client: TestClient) -> None:
@@ -377,11 +349,28 @@ def test_malformed_optional_metrics_are_ignored(
         assert service.get(f"{V1}/models").json()["strength"]["test_metrics"] == {}
 
 
-def test_report_is_unavailable_until_the_module_is_wired(client: TestClient) -> None:
+def test_report_defaults_to_code_findings_and_template_narrative(client: TestClient) -> None:
     response = client.post(f"{V1}/report", json={"case": {"case_id": "PB-1", "crack": CRACK}})
-    assert response.status_code == 503
-    assert response.json()["detail"].startswith("report module not available")
-    assert client.get(f"{V1}/report/cases").status_code == 503
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["requested_source"], body["narrative_source"]) == ("template", "template")
+    assert body["narrative_check"] == "not_run"
+    assert not body["experimental"] and not body["replayed"]
+    origins = {section["name"]: section["origin"] for section in body["sections"]}
+    assert origins["rissbefund"] == "code"
+    assert origins["empfehlung"] == "template"
+    assert body["checks"] and all(check["status"] == "ok" for check in body["checks"])
+
+
+def test_report_without_model_from_a_broken_report_config(artifacts: Path) -> None:
+    config = api_config(artifacts, report_config=Path("configs/missing.yaml"))
+    with TestClient(create_app(config, settings())) as broken:
+        health = broken.get(f"{V1}/health").json()["components"]["report"]
+        assert not health["ready"]
+        assert "missing.yaml" not in health["detail"]
+        case = {"case_id": "PB-1", "crack": CRACK}
+        assert broken.post(f"{V1}/report", json={"case": case}).status_code == 503
+        assert broken.get(f"{V1}/report/cases").status_code == 503
 
 
 def test_report_route_uses_the_adapter(artifacts: Path) -> None:
@@ -392,12 +381,15 @@ def test_report_route_uses_the_adapter(artifacts: Path) -> None:
         case = {"case_id": "PB-1", "crack": CRACK}
         response = wired.post(f"{V1}/report", json={"case": case, "source": "template"})
         assert response.status_code == 200
-        assert response.json()["checks"][0]["text"] == "0,97"
+        assert response.json()["narrative_source"] == "template"
         assert fake.requests[0].case.crack is not None
         # A strength result without the mix it came from violates the shared contract.
         invalid = {"case_id": "PB-1", "strength": {"point_mpa": 1}}
         assert wired.post(f"{V1}/report", json={"case": invalid}).status_code == 422
         assert wired.post(f"{V1}/report", json={"case": case, "source": "x"}).status_code == 422
+        # The evaluation-only free-text mode cannot be requested through the API.
+        free = {"case": case, "source": "live", "generation_mode": "free"}
+        assert wired.post(f"{V1}/report", json=free).status_code == 422
 
 
 def test_live_reports_are_refused_in_replay_mode(artifacts: Path) -> None:

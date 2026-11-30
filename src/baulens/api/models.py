@@ -17,7 +17,6 @@ API_PREFIX = "/api/v1"
 
 ComponentName = Literal["strength", "cracks", "report"]
 ReportSource = Literal["live", "replay", "template"]
-GenerationMode = Literal["slots", "free"]
 ReportStatus = Literal["accepted", "rejected", "invalid", "error", "replay_miss", "template"]
 
 
@@ -104,56 +103,85 @@ class CrackAnalysis(_Response):
 class ReportRequest(BaseModel):
     """A report for one inspection case.
 
-    ``source`` selects the generator: ``live`` asks the local Ollama model, ``replay`` serves
-    recorded model output for one of the recorded cases, ``template`` renders the
-    deterministic text without a model.
+    Every report contains the findings rendered by code from the input. ``source`` selects
+    who writes the short narrative (assessment, limitations, recommendation):
+
+    - ``template`` (default): the deterministic template text, no language model.
+    - ``live``: **experimental** narrative from the local Ollama model, checked for numbers
+      and findings and replaced by the template text if it fails. Refused (403) when the
+      deployment runs with ``BAULENS_LLM_MODE=replay``.
+    - ``replay``: **recorded** experimental narrative for one of the cases listed by
+      ``GET /report/cases``; any other input falls back to the template text.
+
+    The free-text mode of the report module is evaluation-only and never served here.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     case: InspectionInput
     source: ReportSource = "template"
-    generation_mode: GenerationMode = "slots"
     model: str | None = Field(
         default=None,
         pattern=r"^[A-Za-z0-9._:/-]{1,64}$",
-        description="Ollama model tag; defaults to the first model in the report config",
+        description="Model tag for live/replay; must be in the report config's model list. "
+        "Defaults to the config's default_model",
     )
 
 
+CheckStatus = Literal["ok", "invented", "misattributed", "inexact", "unbound", "restated"]
+
+
 class NumberVerdict(_Response):
-    """Faithfulness verdict for one number in the delivered text."""
+    """Check verdict for one number or finding in a report text."""
 
     section: str
     start: int = Field(ge=0)
     end: int = Field(ge=0)
     text: str
-    status: Literal["ok", "invented", "misattributed", "inexact", "unbound"]
+    status: CheckStatus
     reason: str
     matched_fields: list[str] = Field(default_factory=list)
+
+
+SectionOrigin = Literal["code", "template", "llm_experimental"]
+NarrativeSource = Literal["template", "llm_experimental"]
+NarrativeCheck = Literal["not_run", "passed", "failed", "no_output"]
 
 
 class ReportSection(_Response):
     name: str
     title: str
-    text: str
+    text: str = Field(description="Plain text; never render it as Markdown or HTML unescaped")
+    origin: SectionOrigin = Field(
+        description="code: findings rendered from the input; template: template narrative; "
+        "llm_experimental: checked narrative written by a language model"
+    )
 
 
 class ReportResponse(_Response):
+    """The delivered report and how it was produced.
+
+    The labels (``narrative_source``, ``experimental``, ``replayed``, ``narrative_check``) are
+    set by code and must be shown outside the report text. ``checks`` are computed on the
+    delivered text; ``rejected_violations`` belong to a model narrative that was **not**
+    delivered and refer to that candidate's text, not to ``sections``.
+    """
+
     case_id: str
-    source: ReportSource
+    requested_source: ReportSource
+    narrative_source: NarrativeSource
+    experimental: bool = Field(description="True if the delivered narrative is model-written")
+    replayed: bool = Field(description="True if the delivered narrative is recorded output")
+    narrative_check: NarrativeCheck
     status: ReportStatus
     model: str | None
-    generation_mode: GenerationMode | None
     prompt_version: str | None
     sections: list[ReportSection]
-    markdown: str
+    markdown: str = Field(description="Escaped Markdown rendered by the report module")
     disclaimer: str
     provenance: str
     checks: list[NumberVerdict] = Field(description="Checks of the delivered text")
-    rejected_violations: list[NumberVerdict] = Field(
-        default_factory=list, description="Violations of a model draft that was not delivered"
-    )
+    rejected_violations: list[NumberVerdict] = Field(default_factory=list)
     latency_s: float = Field(ge=0)
     fallback_used: bool
     note: str | None = None

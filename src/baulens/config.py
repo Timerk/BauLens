@@ -149,6 +149,15 @@ class ApiConfig(BaseModel):
     gradcam_max_side: int = Field(default=512, ge=64, le=2048)
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:8501"])
     report_config: Path = Path("configs/report.yaml")
+    live_max_concurrent: PositiveInt = Field(
+        default=1, description="Experimental live narratives served at once; others get 429"
+    )
+    live_deadline_s: float = Field(
+        default=240.0,
+        gt=0,
+        le=290,
+        description="Total time for one report's model calls; below the dashboard's 300 s",
+    )
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     @property

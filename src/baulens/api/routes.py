@@ -20,7 +20,11 @@ from baulens.api.models import (
     ReportRequest,
     ReportResponse,
 )
-from baulens.api.report_service import ReportUnavailableError
+from baulens.api.report_service import (
+    ReportBusyError,
+    ReportRequestError,
+    ReportUnavailableError,
+)
 from baulens.api.services import CrackService, Unavailable
 from baulens.api.state import Cracks, State, Strength
 from baulens.api.uploads import (
@@ -162,13 +166,19 @@ async def predict_cracks(
 @router.post(
     "/report",
     tags=["report"],
-    responses={403: {"model": ErrorResponse, "description": "Live mode disabled"}, **_JSON_ERRORS},
+    responses={
+        403: {"model": ErrorResponse, "description": "Live generation disabled (demo mode)"},
+        429: {"model": ErrorResponse, "description": "A live narrative is already running"},
+        **_JSON_ERRORS,
+    },
 )
 async def report(state: State, request: ReportRequest) -> ReportResponse:
-    """German inspection report draft whose numbers passed the faithfulness check.
+    """German inspection report draft: code-rendered findings plus a narrative.
 
-    A model draft that cites a number not in the input is never delivered; the deterministic
-    template is returned instead and ``status``/``note`` say why.
+    The narrative is the template text unless ``source`` opts into the experimental LLM
+    narrative (``live`` or ``replay``). A model narrative that fails its check for numbers
+    and findings is never delivered; the template text is returned instead and
+    ``narrative_check``, ``status`` and ``note`` say why.
     """
     if not state.report.status().ready:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, state.report.status().detail)
@@ -179,6 +189,10 @@ async def report(state: State, request: ReportRequest) -> ReportResponse:
         )
     try:
         return await run_in_threadpool(state.report.generate, request)
+    except ReportRequestError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+    except ReportBusyError as error:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, str(error)) from error
     except ReportUnavailableError as error:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(error)) from error
 

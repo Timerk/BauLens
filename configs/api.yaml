@@ -10,4 +10,6 @@ cors_origins:
   - http://localhost:8501
   - http://127.0.0.1:8501
 report_config: configs/report.yaml
+live_max_concurrent: 1
+live_deadline_s: 240
 log_level: INFO
