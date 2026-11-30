@@ -1,15 +1,16 @@
 # Contributing to BauLens
 
-Start a branch from `main` using `feat/<short-name>`, `fix/<short-name>`, or
-`chore/<short-name>`. Keep commits focused and use [Conventional Commits](https://www.conventionalcommits.org/),
+Start a branch from `main` using `feat/<short-name>`, `fix/<short-name>`, `docs/<short-name>`,
+`ci/<short-name>`, or `chore/<short-name>`. Keep commits focused and use [Conventional Commits](https://www.conventionalcommits.org/),
 for example `feat: verify dataset archives`. Open a pull request to `main`, link the issue it
-addresses, and record what you tested. The `lint`, `typecheck`, `test`, and `smoke` checks
-must pass before merge.
+addresses, and record what you tested. `main` is protected: pull requests are squash-merged,
+and the `lint`, `typecheck`, `test`, and `smoke` checks must pass before merge. CI also builds
+both Docker images in the `docker` job.
 
 ## Local checks
 
-Run `uv sync --locked` followed by `make all` or the equivalent commands in
-[README.md](README.md#development). Run `uv run --locked pre-commit install` to enable the
+Run `uv sync --locked` (or `make setup`) followed by `make all` or the equivalent commands in
+[README.md](README.md#tests-and-checks). `make demo` builds and starts the Compose `demo` profile. Run `uv run --locked pre-commit install` to enable the
 repository's Git hooks, or run `uv run --locked pre-commit run --all-files` on demand. Use
 `uv lock` after an intentional dependency change and commit the updated `uv.lock`.
 

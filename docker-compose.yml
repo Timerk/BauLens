@@ -9,8 +9,8 @@
 # live: adds Ollama and a one-shot pull of BAULENS_LLM_MODEL (default gemma3:4b), the
 #       model the API uses for live narratives.
 #
-# Model weights are not in git: produce them with `make strength cracks` (see README). They
-# are mounted read-only from ./artifacts.
+# Model weights are not in git: install them with `uv run --locked baulens models fetch` or
+# train them with `make strength cracks` (see README). They are mounted read-only from ./artifacts.
 name: baulens
 
 x-api: &api

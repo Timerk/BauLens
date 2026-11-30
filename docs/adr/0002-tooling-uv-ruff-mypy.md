@@ -10,6 +10,6 @@ from the explicit CPU index for Linux and Windows. Check both platforms during l
 resolution so a dependency update cannot silently remove a required wheel. Use Ruff for
 linting and formatting, strict mypy for the package, and pytest for offline checks.
 
-Dependency updates require a lockfile change. The four CI jobs report lint, type checking,
+Dependency updates require a lockfile change. The four required CI jobs report lint, type checking,
 unit tests, and smoke tests independently. Linux users who download the full crack dataset
 also need a RAR-capable extraction tool.
