@@ -124,6 +124,29 @@ other false-alarm budgets, and an
 [extreme-score diagnostic](docs/results/sensor.md#limitations) that points to one
 accelerometer as a lead to check, not a demonstrated fault.
 
+### Document retrieval
+
+The retrieval module answers German questions from 37 Wikipedia articles on building
+materials (CC BY-SA 4.0, pinned by revision). It retrieves chunks with BM25, `bge-m3`
+embeddings or both, and a local model answers with citations. A fail-closed checker delivers
+an answer only if every cited chunk was retrieved and every number appears in a cited chunk;
+everything else becomes a refusal. The evaluation used 60 hand-written questions, 10 of them
+unanswerable, and froze 42 for the test split before any tuning.
+
+| Test split (35 answerable, 7 unanswerable) | gemma3:4b | qwen2.5:3b | llama3.2:3b |
+| --- | --- | --- | --- |
+| Answered, citing a gold chunk | 32 of 35 | 34 of 35 | 32 of 35 |
+| Abstained on unanswerable questions | 7 of 7 | 3 of 7 | 2 of 7 |
+
+Hybrid retrieval put a gold chunk in the top 5 for 34 of 35 test questions (recall@5 0.97),
+the same as BM25 alone, so the questions are close to the retrieval ceiling. A hand review of
+the 33 delivered `gemma3:4b` test answers found 26 correct, 6 partly correct (an unasked,
+misattributed sentence) and 1 incorrect. The checker stopped an invented inventor and year,
+but it cannot stop wrong answers built from real numbers of a neighbouring passage. That was
+how the two smaller models answered unanswerable questions. The
+[retrieval results](docs/results/retrieval.md) give the protocol, intervals and examples;
+[ADR 0007](docs/adr/0007-document-retrieval.md) explains the corpus and tool choices.
+
 ## Limitations
 
 - **Benchmark data.** The strength workbook lacks lab, batch, cement type and curing
@@ -192,7 +215,8 @@ repository root, except for the dashboard command, which runs from `apps/dashboa
 | `make api` | `baulens api serve` |
 | `make dashboard` | `streamlit run app.py` (from `apps/dashboard`) |
 
-The downloader checks the archives and the 12 LUMO metafiles (60 MB) against
+The downloader checks the archives, the 12 LUMO metafiles (60 MB) and the 37 pinned
+retrieval articles against
 [`configs/datasets.yaml`](configs/datasets.yaml).
 For the crack archive it uses `bsdtar` (available via `libarchive-tools` on Debian and Ubuntu)
 or the Windows system `tar.exe`.
@@ -207,6 +231,11 @@ or the Windows system `tar.exe`.
    and record a checksum manifest for each extraction.
 
 </details>
+
+`uv run --locked baulens retrieval ask "Wie groß muss die Betondeckung mindestens sein?"`
+answers one question live (needs `baulens data download documents` and Ollama); the
+[retrieval reproduction commands](docs/results/retrieval.md#reproduce) re-score the recorded
+runs offline.
 
 `uv run --locked baulens report generate --input case.json` writes a single report using the
 template by default. The [report reproduction commands](docs/results/report.md#reproduce)
@@ -264,14 +293,16 @@ milestone pull requests document review rounds and follow-up changes, for exampl
 | Computer vision with transfer learning | Duplicate-aware splits, robustness tests and CPU inference in [crack results](docs/results/cracks.md) |
 | Sensor time series | Time-ordered selection, causal decision rule and a negative result in [sensor results](docs/results/sensor.md) |
 | Local LLM evaluation and guardrails | Structured Ollama outputs, corrective retries and replay in [report results](docs/results/report.md) |
+| Retrieval over technical documents | BM25, dense and hybrid retrieval with bootstrap intervals, citation-checked answers and a frozen test split in [retrieval results](docs/results/retrieval.md) |
 | Deployment and reproducibility | Verified model artefacts, typed API and the Compose demo in [architecture](docs/architecture.md) |
 
 ## Datasets and licences
 
 BauLens uses the [UCI Concrete Compressive Strength](https://doi.org/10.24432/C5PK67) workbook
 and [Concrete Crack Images for Classification](https://doi.org/10.17632/5y9wdsg2zt.2), both under
-CC BY 4.0, and the monthly metafiles of the [LUMO monitoring dataset](https://doi.org/10.25835/0027803)
-under CC BY 3.0. [DATA_LICENSES.md](DATA_LICENSES.md) and [NOTICE](NOTICE) credit the sources, the
+CC BY 4.0, the monthly metafiles of the [LUMO monitoring dataset](https://doi.org/10.25835/0027803)
+under CC BY 3.0, and 37 German Wikipedia articles under CC BY-SA 4.0 for the retrieval module.
+[DATA_LICENSES.md](DATA_LICENSES.md) and [NOTICE](NOTICE) credit the sources, the
 redistributed test fixture and the dashboard example images. The full datasets are downloaded
 separately. The code is under the [MIT licence](LICENSE).
 

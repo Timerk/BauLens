@@ -221,7 +221,8 @@ The quoted answers are model output derived from CC BY-SA 4.0 Wikipedia text
   always supplies the gold chunk. The models differ in abstention and in what their answers add.
 - The checker is a narrow guarantee. It stops numbers that occur in no cited chunk; on test that
   caught one invented fact. It cannot stop a wrong answer built from real numbers of the wrong
-  passage, which is how every delivered answer to an unanswerable question went wrong.
+  passage, which is how most delivered answers to unanswerable questions
+  went wrong.
 - `gemma3:4b` is the default: the only model that abstained on every unanswerable test question,
   at the cost of two false rejections and of unasked additions. With 7 unanswerable test
   questions the abstention rates have wide intervals (7 of 7: [65 %, 100 %]).
