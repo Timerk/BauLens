@@ -30,7 +30,8 @@ in [`DATA_LICENSES.md`](../../DATA_LICENSES.md) and [`NOTICE`](../../NOTICE).
 - **Cleaning:** `mwparserfromhell` parses the wikitext; references, templates, files,
   categories, comments, maths markup and the literature and link sections are removed,
   tables become one line per row, headings become section paths. It is the only new
-  dependency, in the optional `retrieval` extra, so the API image does not grow.
+  dependency, in the `retrieval` dependency group: installed by default and excluded from the
+  API image with `--no-group retrieval`, so the API image does not grow.
 - **Chunking:** paragraphs packed up to a character budget within a section, split at
   sentence ends (not after abbreviations such as "z. B." or "bzw."), short IDs
   `<document>#<n>` that small models can copy, and an index digest over versions, IDs and

@@ -209,7 +209,7 @@ wheels = [
 name = "baulens"
 version = "0.1.0"
 source = { editable = "." }
-default-groups = ["dev", "sensor"]
+default-groups = ["dev", "retrieval", "sensor"]
 dependencies = [
     { name = "fastapi" },
     { name = "filelock" },
@@ -242,14 +242,8 @@ dependencies = [
     { name = "uvicorn", extra = ["standard"] },
 ]
 
-[package.optional-dependencies]
-retrieval = [
-    { name = "mwparserfromhell" },
-]
-
 [package.dev-dependencies]
 dev = [
-    { name = "baulens", extra = ["retrieval"] },
     { name = "ipykernel" },
     { name = "jupyter" },
     { name = "mypy" },
@@ -260,6 +254,9 @@ dev = [
     { name = "pytest-cov" },
     { name = "ruff" },
     { name = "types-pyyaml" },
+]
+retrieval = [
+    { name = "mwparserfromhell" },
 ]
 sensor = [
     { name = "h5py" },
@@ -272,7 +269,6 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28" },
     { name = "lightgbm", specifier = ">=4.6" },
     { name = "matplotlib", specifier = ">=3.9" },
-    { name = "mwparserfromhell", marker = "extra == 'retrieval'", specifier = ">=0.6.6" },
     { name = "numpy", specifier = ">=1.26.4" },
     { name = "onnx", specifier = ">=1.17" },
     { name = "onnxruntime", specifier = ">=1.20" },
@@ -298,11 +294,9 @@ requires-dist = [
     { name = "typer", specifier = ">=0.15" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34" },
 ]
-provides-extras = ["retrieval"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "baulens", extras = ["retrieval"] },
     { name = "ipykernel", specifier = ">=6.29" },
     { name = "jupyter", specifier = ">=1.1" },
     { name = "mypy", specifier = ">=1.14" },
@@ -314,6 +308,7 @@ dev = [
     { name = "ruff", specifier = ">=0.11.5" },
     { name = "types-pyyaml", specifier = ">=6.0.12" },
 ]
+retrieval = [{ name = "mwparserfromhell", specifier = ">=0.6.6" }]
 sensor = [{ name = "h5py", specifier = ">=3.12" }]
 
 [[package]]
