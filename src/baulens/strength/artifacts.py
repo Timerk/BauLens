@@ -10,6 +10,7 @@ from shutil import rmtree
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
+from baulens.artifacts import generation_lock
 from baulens.config import StrengthConfig
 
 MODEL_PATH = "pipeline.joblib"
@@ -64,9 +65,14 @@ def publish_fit(staging: Path, model_dir: Path) -> None:
     if staging.parent != model_dir or generations.resolve() != generations:
         raise ValueError("Fit staging and generations must be inside the model directory")
 
-    previous = _current_generations(model_dir)
     checksums = {name: sha256((staging / name).read_bytes()).hexdigest() for name in FIT_FILES}
     write_json(staging / MANIFEST_PATH, checksums)
+    with generation_lock(model_dir):
+        _publish_fit_locked(staging, model_dir, generations)
+
+
+def _publish_fit_locked(staging: Path, model_dir: Path, generations: Path) -> None:
+    previous = _current_generations(model_dir)
     generation = uuid4().hex
     destination = generations / generation
     staging.rename(destination)

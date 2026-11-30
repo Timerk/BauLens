@@ -13,6 +13,33 @@ Run `uv sync --locked` followed by `make all` or the equivalent commands in
 repository's Git hooks, or run `uv run --locked pre-commit run --all-files` on demand. Use
 `uv lock` after an intentional dependency change and commit the updated `uv.lock`.
 
+## Model releases
+
+The archives are deterministic, so their hashes are known before upload. The manifest with the
+real hashes is merged first and the tag points at that commit. In PowerShell:
+
+```powershell
+$tag = 'v0.1.0'
+$out = "dist/models/$tag"
+# 1. Pack the trained generations and generate the release manifest.
+uv run --locked baulens models pack --module all --out $out --write-manifest $tag
+# 2. Commit "$out/models.yaml" as configs/models.yaml in a PR and merge it.
+# 3. Tag the merge commit on main and upload exactly the files from step 1.
+git switch main; git pull --ff-only origin main
+git tag -a $tag -m "BauLens $tag"; git push origin "refs/tags/$tag"
+gh release create $tag --verify-tag --title $tag --generate-notes `
+  "$out/baulens-strength.zip" "$out/baulens-cracks.zip" `
+  "$out/baulens-strength.json" "$out/baulens-cracks.json" "$out/SHA256SUMS"
+# 4. Verify from a fresh checkout of the tag.
+git worktree add --detach "../BauLens-$tag" $tag
+Push-Location "../BauLens-$tag"; uv sync --locked
+uv run --locked baulens models fetch --module all --tag $tag; Pop-Location
+```
+
+The strength sidecar does not record a split checksum or creation timestamp, so the bundle JSON
+stores `split_checksum` and `created_at` as `null`. Strength uses a grouped holdout by concrete
+mix design.
+
 ## Pipeline conventions
 
 - Keep module defaults in `configs/<module>.yaml` and small offline variants in

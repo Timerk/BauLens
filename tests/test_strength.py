@@ -1,6 +1,5 @@
 import json
 from pathlib import Path
-from shutil import copytree
 from tempfile import TemporaryDirectory
 
 import numpy as np
@@ -15,6 +14,7 @@ from typer.testing import CliRunner
 
 from baulens.cli import app
 from baulens.config import StrengthConfig, load_config
+from baulens.models import fetch_models, pack_models
 from baulens.paths import project_path
 from baulens.schemas import ConcreteMix, StrengthPrediction
 from baulens.strength import evaluate, train
@@ -355,7 +355,8 @@ def test_report_describes_unstratified_split_and_missing_overflow_ratio(
 def test_strength_cli_smoke_and_predictor_round_trip(
     tmp_path: Path, isolated_settings: StrengthConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    settings = isolated_settings
+    source_dir = tmp_path / "trained"
+    settings = isolated_settings.model_copy(update={"artifacts_dir": source_dir / "strength"})
     config = tmp_path / "smoke.yaml"
     config.write_text(yaml.safe_dump(settings.model_dump(mode="json")), encoding="utf-8")
     runner = CliRunner()
@@ -363,11 +364,11 @@ def test_strength_cli_smoke_and_predictor_round_trip(
         result = runner.invoke(app, ["strength", command, "--config", str(config)])
         assert result.exit_code == 0, result.exception or result.output
 
-    model_dir = tmp_path / "model"
+    model_dir = settings.artifacts_dir / "model"
     current = json.loads((model_dir / CURRENT_PATH).read_bytes())["generations"][0]
     generation = model_dir / "generations" / current
     assert (generation / METADATA_PATH).is_file()
-    assert (tmp_path / "test_metrics.json").is_file()
+    assert (settings.artifacts_dir / "test_metrics.json").is_file()
     assert len(list((tmp_path / "figures").glob("*.png"))) == 3
     assert "Random row" in settings.results_path.read_text(encoding="utf-8")
     folds = pd.read_csv(generation / CV_FOLDS_PATH)
@@ -382,8 +383,16 @@ def test_strength_cli_smoke_and_predictor_round_trip(
     predictor = StrengthPredictor.load(model_dir)
     output = predictor.predict(mix)
     assert output == StrengthPredictor.load(model_dir).predict(mix)
-    deployment_dir = tmp_path / "deployed-strength"
-    copytree(model_dir, deployment_dir)
+    (archive,) = pack_models(("strength",), tmp_path / "bundles", artifacts_dir=source_dir)
+    install_dir = tmp_path / "installed"
+    (installed,) = fetch_models(
+        ("strength",), source=archive, trust_local_bundle=True, artifacts_dir=install_dir
+    )
+    assert installed.name == current
+    assert {path.name: path.read_bytes() for path in installed.iterdir()} == {
+        path.name: path.read_bytes() for path in generation.iterdir()
+    }
+    deployment_dir = install_dir / "strength" / "model"
     assert output == StrengthPredictor.load(deployment_dir).predict(mix)
     assert output.in_training_domain
     assert not predictor.predict(mix.model_copy(update={"age_days": 3650})).in_training_domain
