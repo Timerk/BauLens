@@ -1,0 +1,108 @@
+# BauLens stack. Pick a profile:
+#
+#   docker compose --profile demo up --build   # public demo: no language model
+#   docker compose --profile live up --build   # local LLM via Ollama (experimental narrative)
+#
+# demo: reports use the template narrative by default; recorded experimental LLM narratives
+#       can be replayed for the recorded test cases and are labelled as replays. Live
+#       generation is refused (BAULENS_LLM_MODE=replay).
+# live: adds Ollama and a one-shot pull of BAULENS_LLM_MODEL (default gemma3:4b), the
+#       model the API uses for live narratives.
+#
+# Model weights are not in git: produce them with `make strength cracks` (see README). They
+# are mounted read-only from ./artifacts.
+name: baulens
+
+x-api: &api
+  build:
+    context: .
+    dockerfile: docker/api.Dockerfile
+  image: baulens-api:local
+  volumes:
+    - ./artifacts:/app/artifacts:ro
+  ports:
+    - "127.0.0.1:${BAULENS_API_PORT:-8000}:8000"
+  read_only: true
+  tmpfs:
+    - /tmp
+    - /home/baulens
+  restart: unless-stopped
+  networks:
+    default:
+      aliases: [api]
+
+x-ollama: &ollama
+  image: ollama/ollama:${OLLAMA_VERSION:-0.40.18}
+  profiles: [live]
+
+# One model for pulling and for live requests; it must be listed in configs/report.yaml.
+x-llm-model: &llm-model ${BAULENS_LLM_MODEL:-gemma3:4b}
+
+services:
+  api-demo:
+    <<: *api
+    profiles: [demo]
+    environment:
+      BAULENS_LLM_MODE: replay
+
+  api-live:
+    <<: *api
+    profiles: [live]
+    environment:
+      BAULENS_LLM_MODE: live
+      BAULENS_LLM_MODEL: *llm-model
+      OLLAMA_HOST: http://ollama:11434
+    # Ollama must answer; the model pull may still run. Until it has finished, live
+    # requests get 503 "model not ready" while template and replay reports keep working.
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: docker/dashboard.Dockerfile
+    image: baulens-dashboard:local
+    profiles: [demo, live]
+    environment:
+      BAULENS_API_URL: http://api:8000
+      BAULENS_API_PUBLIC_URL: http://localhost:${BAULENS_API_PORT:-8000}
+    ports:
+      - "127.0.0.1:${BAULENS_DASHBOARD_PORT:-8501}:8501"
+    depends_on:
+      api-demo:
+        condition: service_healthy
+        required: false
+      api-live:
+        condition: service_healthy
+        required: false
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/baulens
+    restart: unless-stopped
+
+  ollama:
+    <<: *ollama
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # One-shot: downloads the model for the experimental narrative, then exits.
+  ollama-pull:
+    <<: *ollama
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", *llm-model]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+
+volumes:
+  ollama:

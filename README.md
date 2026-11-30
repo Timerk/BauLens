@@ -8,6 +8,34 @@ is an evaluated, gated, experimental opt-in ([results](docs/results/report.md)).
 
 > Work in progress. Development is tracked in the [milestones](../../milestones) and [pull requests](../../pulls).
 
+## Run locally
+
+The API loads trained models from `artifacts/`; weights are not in git. Train them first with
+`make data strength cracks` (roughly 20 min for strength and 45 min for the crack model on a
+laptop CPU). Without them the API still starts and reports the missing components in `/health` and the dashboard.
+
+With uv, in two terminals:
+
+```sh
+uv run --locked baulens api serve          # http://localhost:8000/api/v1/docs
+cd apps/dashboard && uv run --locked streamlit run app.py   # http://localhost:8501
+```
+
+With Docker Compose (artifacts are mounted read-only from `./artifacts`):
+
+```sh
+docker compose --profile demo up --build   # API and dashboard, no language model
+docker compose --profile live up --build   # adds Ollama for the experimental LLM narrative
+```
+
+Reports always contain findings rendered by code; the narrative is the template text by
+default (see [report results](docs/results/report.md)). In the `demo` profile live generation
+is refused, and recorded experimental narratives can be replayed for the recorded test cases,
+labelled as replays. The `live` profile pulls `BAULENS_LLM_MODEL` (default `gemma3:4b`, the
+same model the API uses for live narratives; live requests get 503 until the pull is done) into a
+named volume with a one-shot `ollama-pull` service. See
+[docs/architecture.md](docs/architecture.md) for the components and request flow.
+
 ## Development
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run these commands from
@@ -36,8 +64,10 @@ CPU PyTorch wheels have no musl (Alpine) builds, so `uv sync --locked` fails the
 | `make strength` | `uv run baulens strength train`, `uv run baulens strength evaluate` |
 | `make cracks` | `uv run baulens cracks train`, `uv run baulens cracks evaluate`, `uv run baulens cracks export`, `uv run baulens cracks benchmark` |
 | `make report` | `uv run baulens report compare` (needs Ollama; see [report results](docs/results/report.md)) |
+| `make api` | `uv run baulens api serve` |
+| `make dashboard` | `cd apps/dashboard && uv run streamlit run app.py` |
 
-Pipeline code lives in `src/baulens/`, the dashboard placeholder is in `apps/dashboard/`, and
+Pipeline code lives in `src/baulens/`, the Streamlit dashboard is in `apps/dashboard/`, and
 YAML settings live in `configs/` and `configs/smoke/`. See [CONTRIBUTING.md](CONTRIBUTING.md)
 for module and output conventions.
 

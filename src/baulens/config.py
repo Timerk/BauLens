@@ -131,11 +131,47 @@ class ReportConfig(PipelineConfig):
 
 
 class ApiConfig(BaseModel):
+    """HTTP service settings.
+
+    ``artifacts_dir`` follows the pipeline layout: the service loads ``strength/model`` and
+    ``cracks/model`` below it and reports a missing model as an unavailable component.
+    """
+
     model_config = ConfigDict(extra="forbid")
 
     host: str
     port: int = Field(ge=1, le=65535)
     artifacts_dir: Path
+    cracks_backend: Literal["onnx", "torch"] = "onnx"
+    inference_threads: PositiveInt | None = 2
+    max_upload_bytes: PositiveInt = 10 * 1024 * 1024
+    max_image_pixels: PositiveInt = 40_000_000
+    gradcam_max_side: int = Field(default=512, ge=64, le=2048)
+    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:8501"])
+    report_config: Path = Path("configs/report.yaml")
+    live_max_concurrent: PositiveInt = Field(
+        default=1, description="Experimental live narratives served at once; others get 429"
+    )
+    live_deadline_s: float = Field(
+        default=240.0,
+        gt=0,
+        le=290,
+        description="Total time for one report's model calls; below the dashboard's 300 s",
+    )
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+
+    @property
+    def strength_model_dir(self) -> Path:
+        return project_path(self.artifacts_dir) / "strength" / "model"
+
+    @property
+    def strength_metrics_path(self) -> Path:
+        """Test metrics written by ``strength evaluate``; shown only if the version matches."""
+        return project_path(self.artifacts_dir) / "strength" / "test_metrics.json"
+
+    @property
+    def cracks_model_dir(self) -> Path:
+        return project_path(self.artifacts_dir) / "cracks" / "model"
 
 
 class Settings(BaseSettings):
@@ -145,6 +181,12 @@ class Settings(BaseSettings):
 
     ollama_host: HttpUrl = HttpUrl("http://localhost:11434")
     llm_mode: Literal["live", "replay"] = Field(default="live", validation_alias="BAULENS_LLM_MODE")
+    llm_model: str | None = Field(
+        default=None,
+        validation_alias="BAULENS_LLM_MODEL",
+        pattern=r"^[A-Za-z0-9._:/-]{1,64}$",
+        description="Live narrative model; must be in the report config (default: default_model)",
+    )
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
