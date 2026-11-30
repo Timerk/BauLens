@@ -31,6 +31,8 @@ from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
+from filelock import FileLock
+
 CURRENT_FILE = "current.json"
 MANIFEST_FILE = "manifest.json"
 GENERATIONS_DIR = "generations"
@@ -38,6 +40,11 @@ GENERATIONS_DIR = "generations"
 
 class ArtifactError(RuntimeError):
     """No valid published generation, or its files do not match their manifest."""
+
+
+def generation_lock(model_dir: Path) -> FileLock:
+    """Serialize changes to the generation pointer and its directories."""
+    return FileLock(str(model_dir.resolve() / ".generations.lock"), timeout=300)
 
 
 def write_json_atomic(destination: Path, content: object) -> None:
@@ -97,6 +104,11 @@ def publish_generation(staging: Path, model_dir: Path, keep: int = 2) -> Path:
         raise ArtifactError("nothing staged to publish")
     checksums = {name: sha256((staging / name).read_bytes()).hexdigest() for name in files}
     write_json_atomic(staging / MANIFEST_FILE, checksums)
+    with generation_lock(model_dir):
+        return _publish_locked(staging, model_dir, keep)
+
+
+def _publish_locked(staging: Path, model_dir: Path, keep: int) -> Path:
     previous = current_generations(model_dir)
     generations = model_dir / GENERATIONS_DIR
     generations.mkdir(exist_ok=True)

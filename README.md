@@ -36,6 +36,20 @@ same model the API uses for live narratives; live requests get 503 until the pul
 named volume with a one-shot `ollama-pull` service. See
 [docs/architecture.md](docs/architecture.md) for the components and request flow.
 
+## Getting the trained models
+
+After a model release is listed in [`configs/models.yaml`](configs/models.yaml), install both trained
+models from the checkout with `uv run --locked baulens models fetch`. Use `--module strength` or
+`--module cracks` for one model, and `--tag v0.1.0` to select a listed release. The command checks
+the ZIP and each model file, then switches the active generation under `artifacts/<module>/model/`.
+
+For an offline install, run `uv run --locked baulens models fetch --from path/to/baulens-strength.zip`.
+Keep the release asset name and pass `--tag` to verify it against a specific published release.
+For a local pack, keep its trusted `SHA256SUMS` next to the ZIP and omit `--tag`.
+Only install models from sources you trust.
+
+To train your own models, follow the [strength](#strength) or [cracks](#cracks) steps below.
+
 ## Development
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run these commands from

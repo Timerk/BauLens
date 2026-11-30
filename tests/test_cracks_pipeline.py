@@ -25,6 +25,7 @@ from baulens.cracks import export as export_module
 from baulens.cracks.inference import CrackClassifier, overlay_heatmap
 from baulens.cracks.metadata import load_published
 from baulens.data.synthetic import make_synthetic_cracks
+from baulens.models import fetch_models, pack_models
 from baulens.schemas import CrackPrediction
 
 runner = CliRunner()
@@ -51,7 +52,7 @@ def smoke_run(tmp_path_factory: pytest.TempPathFactory) -> SmokeRun:
     base = tmp_path_factory.mktemp("cracks")
     data_dir = make_synthetic_cracks(base / "data", per_class=16, image_size=64, seed=42)
     settings = yaml.safe_load(Path("configs/smoke/cracks.yaml").read_text(encoding="utf-8"))
-    settings |= {"data_dir": str(data_dir), "artifacts_dir": str(base / "artifacts")}
+    settings |= {"data_dir": str(data_dir), "artifacts_dir": str(base / "artifacts" / "cracks")}
     config_path = base / "cracks.yaml"
     config_path.write_text(yaml.safe_dump(settings), encoding="utf-8")
     outputs: dict[str, dict[str, object]] = {}
@@ -135,6 +136,25 @@ def test_inference_api_backends_agree(smoke_run: SmokeRun) -> None:
     overlay = overlay_heatmap(image, heatmap)
     assert overlay.size == image.size
     assert np.asarray(overlay).dtype == np.uint8
+
+
+@pytest.mark.smoke
+def test_model_bundle_round_trip(smoke_run: SmokeRun, tmp_path: Path) -> None:
+    original = load_published(smoke_run.model_dir, require_onnx=True)
+    (archive,) = pack_models(("cracks",), tmp_path / "bundles", artifacts_dir=smoke_run.root.parent)
+    install_dir = tmp_path / "installed"
+    (installed,) = fetch_models(("cracks",), source=archive, artifacts_dir=install_dir)
+    assert installed.name == original.directory.name
+    assert {path.name for path in installed.iterdir()} == {
+        path.name for path in original.directory.iterdir()
+    }
+    for path in installed.iterdir():
+        assert path.read_bytes() == (original.directory / path.name).read_bytes()
+    image_path = next((smoke_run.data_dir / "Positive").glob("*.jpg"))
+    with Image.open(image_path) as image:
+        source_model = CrackClassifier.load(smoke_run.model_dir, "onnx")
+        fetched_model = CrackClassifier.load(install_dir / "cracks" / "model", "onnx")
+        assert fetched_model.predict(image) == source_model.predict(image)
 
 
 def _copy_run(smoke_run: SmokeRun, destination: Path, **overrides: object) -> Path:

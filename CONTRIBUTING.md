@@ -13,6 +13,11 @@ Run `uv sync --locked` followed by `make all` or the equivalent commands in
 repository's Git hooks, or run `uv run --locked pre-commit run --all-files` on demand. Use
 `uv lock` after an intentional dependency change and commit the updated `uv.lock`.
 
+For a model release, run `uv run --locked baulens models pack --write-manifest <tag>` from the
+checkout with the trained generations. Publish the two ZIPs, their JSON manifests and `SHA256SUMS`
+with `gh release create`, then copy `dist/models/models.yaml` to `configs/models.yaml` and commit
+that manifest.
+
 ## Pipeline conventions
 
 - Keep module defaults in `configs/<module>.yaml` and small offline variants in

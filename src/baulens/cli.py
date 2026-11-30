@@ -22,6 +22,7 @@ from baulens.config import (
     load_config,
 )
 from baulens.data.download import DatasetError, DatasetName, download_dataset
+from baulens.models_cli import models_app
 from baulens.paths import project_path
 from baulens.report.cases import CASES_SEED, generate_cases, load_cases, save_cases
 from baulens.report.clients import LLMClient, OllamaClient
@@ -43,6 +44,7 @@ api_app = typer.Typer(help="Serve the HTTP API.", no_args_is_help=True)
 app.add_typer(data_app, name="data")
 app.add_typer(strength_app, name="strength")
 app.add_typer(cracks_app, name="cracks")
+app.add_typer(models_app, name="models")
 app.add_typer(report_app, name="report")
 app.add_typer(api_app, name="api")
 
