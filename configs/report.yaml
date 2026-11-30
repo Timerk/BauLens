@@ -9,6 +9,7 @@ max_tokens: 1024
 num_ctx: 4096
 narrative_source: template
 generation_mode: narrative
+crack_near_threshold_logit_delta: 1.0
 compare_modes:
   - free
   - narrative

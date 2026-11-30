@@ -37,7 +37,7 @@ import time
 
 from pydantic import ValidationError
 
-from baulens.config import NarrativeChoice, ReportConfig
+from baulens.config import DEFAULT_CRACK_NEAR_THRESHOLD_LOGIT_DELTA, NarrativeChoice, ReportConfig
 from baulens.report.clients import GenerationOptions, LLMClient, LLMError
 from baulens.report.completeness import check_completeness
 from baulens.report.facts import FactSheet, build_facts
@@ -180,7 +180,14 @@ def generate_template(
 def _template_result(
     case: InspectionInput, *, note: str | None, config: ReportConfig | None
 ) -> ReportResult:
-    sheet = build_facts(case)
+    sheet = build_facts(
+        case,
+        crack_near_threshold_logit_delta=(
+            config.crack_near_threshold_logit_delta
+            if config is not None
+            else DEFAULT_CRACK_NEAR_THRESHOLD_LOGIT_DELTA
+        ),
+    )
     prompt = load_prompt(config.prompt_template) if config is not None else load_prompt()
     report = template_report(sheet)
     faithfulness = check_sections(report.draft.sections(), sheet)
@@ -263,7 +270,9 @@ def generate_report(
 def _generate_with_model(
     case: InspectionInput, client: LLMClient, config: ReportConfig, mode: Mode
 ) -> ReportResult:
-    sheet = build_facts(case)
+    sheet = build_facts(
+        case, crack_near_threshold_logit_delta=config.crack_near_threshold_logit_delta
+    )
     prompt = prompt_for(config, mode)
     digest = input_sha256(case)
     if isinstance(client, RecordingClient | ReplayClient):

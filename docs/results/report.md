@@ -217,6 +217,14 @@ keeps its first significant digit; point and bounds share enough decimals to sta
 code-rendered sections have no model-text length limit, and if the template cannot be built
 at all a minimal labelled emergency report is delivered instead of an error.
 
+The crack finding includes the near-threshold note when `|logit(p) - logit(t)| < δ`, where
+`logit(x) = ln(x / (1 - x))`. The report config sets `crack_near_threshold_logit_delta` to
+`1.0` by default. A fixed log-odds margin corresponds to the same odds multiplier on either
+side of the threshold, including thresholds close to 0 or 1. The distance calculation clips
+both values to `[1e-6, 1 - 1e-6]` to keep logits finite. At `t = 0.954`, the note appears for
+`p = 0.93` and is omitted for `p = 1.0`. The displayed probability and classification still
+use the original values.
+
 ## Free-text checker (baseline)
 
 [`numbers.py`](../../src/baulens/report/numbers.py) and
@@ -320,6 +328,10 @@ exactly what the guarantee leaves to the engineer's review.
   stays rejected for "Prognoseintervall".
 - **Free rows.** These are the v4 replies recorded on 2026-11-27 (laptop CPU), re-scored offline
   with the final checker, labelled as re-scored committed replies.
+- **Log-odds margin re-check.** All 28 evaluation cases kept their previous near-threshold
+  wording, including the same five cases with the note. An offline replay of all three models
+  in both modes reproduced the documented scores with zero misses across 168 model-case runs.
+  The initial and corrective prompts and the acceptance outcomes matched the recorded run.
 - **Slot rows.** Checker v4, laptop CPU, 2026-11-27, kept as the documented negative result;
   slot mode is no longer in the code.
 - **GPU re-run.** A re-run on a GPU machine, also with larger models, is planned in #16.

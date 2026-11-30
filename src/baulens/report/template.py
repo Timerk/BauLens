@@ -18,7 +18,6 @@ from baulens.report.schemas import (
 
 TEMPLATE_GENERATOR = "template"
 TEMPLATE_PROVENANCE = "Vorlagenbericht ohne Sprachmodell"
-_BORDERLINE = 0.05
 MAX_METADATA_CHARS = 120
 TEMPLATE_ASSESSMENT = (
     "Eine sprachliche Bewertung durch ein Sprachmodell liegt nicht vor. Maßgeblich sind die "
@@ -119,7 +118,7 @@ def template_draft(sheet: FactSheet) -> ReportDraft:
             f"Die Risswahrscheinlichkeit liegt damit {side} der Entscheidungsschwelle. "
             f"Ergebnis der Klassifikation: {verdict}."
         )
-        if abs(crack.crack_probability - crack.threshold) < _BORDERLINE:
+        if sheet.crack_near_threshold:
             crack_text += (
                 " Die Risswahrscheinlichkeit liegt nahe an der Entscheidungsschwelle, das "
                 "Ergebnis ist daher unsicher."

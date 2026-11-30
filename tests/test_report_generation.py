@@ -1,6 +1,8 @@
 """Guarded generation with scripted model replies, including unfaithful ones."""
 
+from math import exp, log, nextafter
 from pathlib import Path
+from random import Random
 
 import pytest
 from report_helpers import both_case, crack_case, narrative_reply, strength_case, template_reply
@@ -8,7 +10,7 @@ from report_helpers import both_case, crack_case, narrative_reply, strength_case
 from baulens.config import ReportConfig, load_config
 from baulens.report.clients import FakeClient, LLMError
 from baulens.report.completeness import check_completeness
-from baulens.report.facts import build_facts
+from baulens.report.facts import build_facts, is_near_crack_threshold
 from baulens.report.faithfulness import check_sections
 from baulens.report.generate import (
     generate_report,
@@ -172,6 +174,67 @@ def test_template_report_is_faithful_and_complete() -> None:
         assert result.status == "template"
         assert result.faithfulness is not None and result.faithfulness.faithful
         assert result.completeness is not None and result.completeness.score == 1.0
+
+
+@pytest.mark.parametrize(
+    ("probability", "threshold", "near"),
+    [
+        (1.0, 0.954, False),
+        (0.93, 0.954, True),
+        (0.0, 0.046, False),
+        (0.25, 0.5, False),
+        (0.30, 0.5, True),
+        (0.50, 0.5, True),
+        (0.70, 0.5, True),
+        (0.75, 0.5, False),
+    ],
+)
+def test_template_crack_finding_uses_logit_distance(
+    probability: float, threshold: float, near: bool
+) -> None:
+    result = generate_template(crack_case(probability, threshold))
+    finding = result.delivered.draft.sections()["rissbefund"]
+    assert ("liegt nahe an der Entscheidungsschwelle" in finding) is near
+    assert ("Ergebnis der Klassifikation: Riss erkannt." in finding) is (probability >= threshold)
+
+
+def test_logit_distance_boundary_is_exclusive() -> None:
+    # Odds are exactly 3 at p = 0.75 and exactly 1 at the threshold.
+    delta = log(3.0)
+    assert is_near_crack_threshold(nextafter(0.75, 0.5), 0.5, delta=delta)
+    assert not is_near_crack_threshold(0.75, 0.5, delta=delta)
+    assert not is_near_crack_threshold(nextafter(0.75, 1.0), 0.5, delta=delta)
+
+
+@pytest.mark.parametrize("threshold", [0.001, 0.1, 0.5, 0.954, 0.999])
+def test_near_flag_is_monotone_in_logit_distance(threshold: float) -> None:
+    rng = Random(42)
+    distances = sorted([0.0, 5.0, *(rng.uniform(0.0, 5.0) for _ in range(100))])
+    threshold_odds = threshold / (1.0 - threshold)
+    flags = []
+    for distance in distances:
+        for direction in (-1, 1):
+            odds = threshold_odds * exp(direction * distance)
+            probability = odds / (1.0 + odds)
+            flags.append(is_near_crack_threshold(probability, threshold, delta=1.0))
+    assert flags[0] and not flags[-1]
+    assert flags == sorted(flags, reverse=True)
+
+
+@pytest.mark.parametrize(("delta", "near"), [(0.25, False), (1.0, True)])
+def test_report_delta_applies_to_template_prompt_and_delivery(delta: float, near: bool) -> None:
+    case = crack_case(0.93, 0.954)
+    config = CONFIG.model_copy(update={"crack_near_threshold_logit_delta": delta})
+    client = FakeClient([narrative_reply()])
+    template = generate_report(case, client, config, narrative_source="template")
+    assert not client.calls
+    accepted = generate_report(case, client, config)
+    fallback = generate_report(case, FakeClient([]), config)
+    assert (template.status, accepted.status, fallback.status) == ("template", "accepted", "error")
+    note = "liegt nahe an der Entscheidungsschwelle"
+    assert (note in client.calls[0][1].content) is near
+    for result in (template, accepted, fallback):
+        assert (note in result.delivered.draft.sections()["rissbefund"]) is near
 
 
 def test_completeness_flags_missing_facts_and_caveats() -> None:

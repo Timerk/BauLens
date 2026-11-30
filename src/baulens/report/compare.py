@@ -150,6 +150,7 @@ def manifest_path(run_dir: Path, model: str, mode: Mode) -> Path:
 def _options(config: ReportConfig) -> dict[str, float | int | str]:
     return {
         **generation_options(config).model_dump(),
+        "crack_near_threshold_logit_delta": config.crack_near_threshold_logit_delta,
         "max_schema_retries": config.max_schema_retries,
         "max_correction_retries": config.max_correction_retries,
     }

@@ -15,7 +15,7 @@ from baulens.config import ReportConfig, load_config
 from baulens.report.cases import SCENARIOS, generate_cases, load_cases
 from baulens.report.clients import FakeClient, LLMError, OllamaClient
 from baulens.report.compare import DOC_BEGIN, DOC_END, load_results, reusable, run_comparison
-from baulens.report.facts import build_facts
+from baulens.report.facts import build_facts, is_near_crack_threshold
 from baulens.report.generate import generate_report, generation_options, prompt_for
 from baulens.report.metrics import compute_metrics
 from baulens.report.prompting import ChatMessage, initial_messages, load_prompt
@@ -132,7 +132,15 @@ def test_cases_cover_the_required_situations() -> None:
     assert any(case.strength is None for case in cases)
     assert any(case.crack is not None and case.strength is not None for case in cases)
     assert {prediction.label for prediction in crack} == {"crack", "no_crack"}
-    assert sum(abs(p.crack_probability - p.threshold) < 0.05 for p in crack) >= 4
+    near = [
+        p
+        for p in crack
+        if is_near_crack_threshold(
+            p.crack_probability, p.threshold, delta=CONFIG.crack_near_threshold_logit_delta
+        )
+    ]
+    assert len(near) >= 4
+    assert {p.label for p in near} == {"crack", "no_crack"}
     assert sum(not prediction.in_training_domain for prediction in strength) >= 3
     ages = {case.mix.age_days for case in cases if case.mix is not None}
     assert {1, 2, 3, 365} <= ages
@@ -245,11 +253,12 @@ def test_resume_rejects_changed_inputs_and_settings(tmp_path: Path) -> None:
         None,
         "source differs from the earlier run",
     )
-    hotter = config.model_copy(update={"temperature": 0.7})
-    assert (
-        reusable(run_dir, "fake:1b", "free", cases, hotter, "fake")[1]
-        == "options differs from the earlier run"
-    )
+    for update in ({"temperature": 0.7}, {"crack_near_threshold_logit_delta": 0.25}):
+        changed_config = config.model_copy(update=update)
+        assert (
+            reusable(run_dir, "fake:1b", "free", cases, changed_config, "fake")[1]
+            == "options differs from the earlier run"
+        )
 
 
 @pytest.mark.smoke
