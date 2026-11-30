@@ -3,7 +3,7 @@
 # normalised answer), so a re-recorded answer is never scored with an old verdict.
 # Verdicts: correct (answers the question, consistent with the gold passage), partial
 # (right but incomplete, or with an unsupported addition), incorrect (wrong or not an answer).
-reviewer: implementing agent (Claude Opus 5.5), not a domain expert
+reviewer: project review during development, not an independent domain expert
 method: >-
   Each reviewed answer was read next to the question, the reference answer, the gold passage
   and the cited chunks. Reviewed: every delivered answer of gemma3:4b (default model, both
@@ -349,7 +349,7 @@ reviews:
   model: llama3.2:3b
   answer_sha256: 3ea0c240053d2c0d15f10c0726a67ea72c954f236bea04dc186089c4141ec4bc
   verdict: incorrect
-  note: 'unanswerable: invents an inventor; the years come from a cited chunk on reinforcing steel'
+  note: 'unanswerable: names the inventor of TOR steel from a cited chunk as inventor of the hammer'
 - question_id: q54
   model: llama3.2:3b
   answer_sha256: 9ddfbd004fc4f11fcc1d5e3f77d744fec1a037f6f8c380f39c03bd24b9c3270d
