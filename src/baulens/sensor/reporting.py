@@ -189,6 +189,13 @@ def _link(target: Path, results_path: Path) -> str:
 
 def _headline(winner: TestOutcome, target: float) -> str:
     test = winner.summary
+    if not test.healthy_blocks:
+        return (
+            f"The test period contained no healthy block, so the {target:.0%} false-alarm "
+            f"budget is not scored. On average {_pct(test.mean_detection_rate)}"
+            f"{_ci(winner.intervals, 'mean_detection_rate')} of the damaged blocks in an "
+            "episode raised an alarm."
+        )
     if not test.episodes:
         return (
             f"A threshold calibrated for {target:.0%} false alarms flagged "
@@ -213,6 +220,23 @@ def _headline(winner: TestOutcome, target: float) -> str:
     )
 
 
+def _ranking(auroc: float, intervals: dict[str, tuple[float, float]]) -> str:
+    """AUROC sentence whose claim follows the interval, or the point value without one."""
+    low, high = intervals.get("auroc", (auroc, auroc))
+    value = f"{_num(auroc)}{_ci(intervals, 'auroc', percent=False)}"
+    if low > 0.5:
+        return (
+            f"As a ranking it does better than chance: its test AUROC was {value}, so damage "
+            "shifts the index, but by less than ordinary healthy variation."
+        )
+    if high < 0.5:
+        return (
+            f"As a ranking it does worse than chance: its test AUROC was {value}, so damaged "
+            "blocks tend to score lower than healthy ones."
+        )
+    return f"As a ranking it is not distinguishable from chance: its test AUROC was {value}."
+
+
 def _reading(
     winner: TestOutcome,
     reference: TestOutcome,
@@ -231,12 +255,8 @@ def _reading(
     if test.episodes and (test.mean_detection_rate or 0.0) < 0.5:
         sentences.append("At this operating point the detector is not usable as a damage alarm.")
     if test.auroc is not None:
-        sentences.append(
-            f"As a ranking it does better than chance: its test AUROC was "
-            f"{_num(test.auroc)}{_ci(winner.intervals, 'auroc', percent=False)}, so damage "
-            "shifts the index, but by less than ordinary healthy variation."
-        )
-    if test.false_alarm_rate > 1.5 * target:
+        sentences.append(_ranking(test.auroc, winner.intervals))
+    if test.false_alarm_rate is not None and test.false_alarm_rate > 1.5 * target:
         sentences.append(
             f"Healthy test blocks crossed the threshold {test.false_alarm_rate / target:.1f} "
             f"times as often as calibrated on {calibration}."

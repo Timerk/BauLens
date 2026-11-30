@@ -277,10 +277,13 @@ def sensor_evaluate(config: SensorConfigOption = DEFAULT_SENSOR_CONFIG) -> None:
         typer.echo(f"Sensor evaluation error: {error}", err=True)
         raise typer.Exit(code=1) from error
     summary = result.test
-    detection = summary.mean_detection_rate or 0.0
+    false_alarms, detection = (
+        "n/a" if rate is None else f"{rate:.1%}"
+        for rate in (summary.false_alarm_rate, summary.mean_detection_rate)
+    )
     typer.echo(
         f"{result.winner.label} ({result.model_version}): test false-alarm rate "
-        f"{summary.false_alarm_rate:.1%}, mean detection rate {detection:.1%}"
+        f"{false_alarms}, mean detection rate {detection}"
     )
     typer.echo(f"Results saved to {result.results_path}")
 

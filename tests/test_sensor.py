@@ -39,6 +39,7 @@ from baulens.sensor.protocol import (
     summarize,
     window_spans,
 )
+from baulens.sensor.reporting import _ranking
 from baulens.sensor.training import FIT_FILES, METADATA_FILE, choose_winner
 
 SMOKE_CONFIG = Path("configs/smoke/sensor.yaml")
@@ -419,6 +420,45 @@ def test_single_class_test_period_still_reports_false_alarms(settings: SensorCon
     report = config.results_path.read_text(encoding="utf-8")
     assert "contained no damage episode" in report
     assert "Omitted: the test blocks scored by both detectors" in report
+
+
+def test_damage_only_test_period_writes_metrics_and_report(settings: SensorConfig) -> None:
+    periods = settings.periods.model_copy(
+        update={"end": pd.Timestamp("2021-04-01").to_pydatetime()}
+    )
+    config = _narrow(settings, periods=periods)
+    train(config)
+    march = synthetic_blocks(step_minutes=180, seed=42)
+    march = march.loc[(march.index >= "2021-03-01") & (march.index < "2021-04-01")].copy()
+    march["code"] = damage_code(3, 3)
+    write_metafile(config.data_dir / "2021" / "SHMTS_202103_meta_struct.mat", march)
+    result = evaluate(config)
+    assert result.test.healthy_blocks == 0 and result.test.episodes
+    assert result.test.false_alarm_rate is None and result.test.auroc is None
+    metrics = json.loads((config.artifacts_dir / "test_metrics.json").read_bytes())
+    assert metrics["exploratory_paired_auroc_difference"] is None
+    assert metrics["outcomes"][0]["summary"]["false_alarm_rate"] is None
+    assert (config.artifacts_dir / "test_predictions.csv").exists()
+    report = config.results_path.read_text(encoding="utf-8")
+    assert "contained no healthy block" in report
+    assert "better than chance" not in report
+
+
+@pytest.mark.parametrize(
+    ("auroc", "interval", "claim"),
+    [
+        (0.72, (0.68, 0.77), "better than chance"),
+        (0.0, (0.0, 0.0), "worse than chance"),
+        (0.55, (0.45, 0.66), "not distinguishable from chance"),
+        (0.3, None, "worse than chance"),
+    ],
+)
+def test_ranking_sentence_follows_the_auroc(
+    auroc: float, interval: tuple[float, float] | None, claim: str
+) -> None:
+    sentence = _ranking(auroc, {} if interval is None else {"auroc": interval})
+    assert claim in sentence
+    assert ("better" in sentence) == (claim == "better than chance")
 
 
 def test_missing_h5py_gives_one_clean_cli_error(

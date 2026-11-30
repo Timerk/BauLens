@@ -80,7 +80,7 @@ class DetectionSummary:
     threshold: float
     healthy_blocks: int
     false_alarms: int
-    false_alarm_rate: float
+    false_alarm_rate: float | None
     mean_detection_rate: float | None
     auroc: float | None
     episodes: list[EpisodeResult]
@@ -123,7 +123,7 @@ def summarize(frame: pd.DataFrame, statistic: np.ndarray, threshold: float) -> D
         threshold=threshold,
         healthy_blocks=int(healthy.sum()),
         false_alarms=int(alarms[healthy].sum()),
-        false_alarm_rate=float(alarms[healthy].mean()) if healthy.any() else float("nan"),
+        false_alarm_rate=float(alarms[healthy].mean()) if healthy.any() else None,
         mean_detection_rate=(
             float(np.mean([episode.detection_rate for episode in episodes])) if episodes else None
         ),
