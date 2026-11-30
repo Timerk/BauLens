@@ -3,9 +3,9 @@
 [![CI](https://github.com/Timerk/BauLens/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Timerk/BauLens/actions/workflows/ci.yml)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
-Machine-learning support for construction-material inspection: concrete strength, crack
-detection and German inspection-report drafts, evaluated on public data. English details follow
-the German summary.
+Machine-learning support for concrete inspection. The strength and crack models were evaluated
+on public datasets, and German inspection-report drafts on synthetic cases. English details
+follow the German summary.
 
 ## Kurzfassung
 
@@ -18,9 +18,9 @@ von Betonoberflächen und zeigt mit Grad-CAM, auf welche Bildbereiche es reagier
 Berichtsmodul erstellt deutschsprachige Prüfberichtsentwürfe und übernimmt Zahlen und
 Befunde direkt aus den Eingabedaten. Auf den jeweiligen Testdaten lag der mittlere absolute
 Fehler der Festigkeitsprognose bei **3,83 MPa**, der F1-Wert der Rissklassifikation bei
-**0,9990**. Dieser Wert stammt aus einem einheitlichen öffentlichen Datensatz und belegt keine
-Eignung auf der Baustelle. Alle Daten sind öffentlich; ein Test mit Labor- oder Baustellendaten
-steht noch aus. Wie die Demo startet, steht unter [How to run](#how-to-run).
+**0,9990**. Der F1-Wert stammt aus einem öffentlichen Bilddatensatz mit ähnlichen Aufnahmebedingungen.
+Eine unabhängige Validierung mit Messdaten aus anderen Laboren oder mit Aufnahmen von Baustellen
+steht noch aus. Die Anleitung zum Start der Demo steht unter [How to run](#how-to-run).
 
 ![Rissanalyse im Dashboard mit Klassifikationsschwelle, Originalbild und Grad-CAM](docs/figures/dashboard/cracks_overview.png)
 
