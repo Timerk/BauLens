@@ -1,0 +1,10 @@
+# Hand review of delivered answers (baulens retrieval answer).
+# A review applies only to the exact delivered text (answer_sha256 of the whitespace-
+# normalised answer), so a re-recorded answer is never scored with an old verdict.
+# Verdicts: correct (answers the question, consistent with the gold passage), partial
+# (right but incomplete, or with an unsupported addition), incorrect (wrong or not an answer).
+reviewer: implementing agent (Claude Opus 5.5), not a domain expert
+method: >-
+  Every delivered answer of every model on both splits was read next to the question, the
+  reference answer and the gold passage, before the review counts were looked at.
+reviews: []

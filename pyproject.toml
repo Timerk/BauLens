@@ -35,6 +35,10 @@ dependencies = [
     "uvicorn[standard]>=0.34",
 ]
 
+[project.optional-dependencies]
+# Document retrieval (M8): wikitext parsing. Kept out of the API image, which does not use it.
+retrieval = ["mwparserfromhell>=0.6.6"]
+
 [project.scripts]
 baulens = "baulens.cli:app"
 
@@ -42,6 +46,7 @@ baulens = "baulens.cli:app"
 # Reads the LUMO MATLAB 7.3 metafiles; installed by default, excluded from the API image.
 sensor = ["h5py>=3.12"]
 dev = [
+    "baulens[retrieval]",
     "ipykernel>=6.29",
     "jupyter>=1.1",
     "mypy>=1.14",

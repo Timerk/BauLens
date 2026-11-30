@@ -1,0 +1,30 @@
+{{Infobox Baustoff
+| Name = Estrichbeton
+| Dichte = 2,3 g/cm³
+}}
+'''Estrichbeton''' ist ein fiktiver Baustoff für die Tests von BauLens.<ref>Erfundene Quelle, 2026.</ref> Er wird aus [[Zement]], [[Gesteinskörnung|Gesteinskörnungen]] und Wasser hergestellt.
+
+[[Datei:Estrich.jpg|mini|Ein Bild, das nicht im Text erscheinen darf.]]
+
+== Herstellung ==
+Die Mischung wird bei etwa 20 °C angemischt und nach 28 Tagen geprüft. Der Wasserzementwert liegt bei 0,45. Das Verfahren ist z. B. in einem erfundenen Merkblatt beschrieben.
+
+=== Nachbehandlung ===
+Die Oberfläche wird mindestens sieben Tage feucht gehalten, bzw. mit Folie abgedeckt. Danach erreicht sie die volle Festigkeit.
+
+== Eigenschaften ==
+{| class="wikitable"
+! Kennwert !! Wert
+|-
+| Druckfestigkeit || 30 N/mm²
+|-
+| Rohdichte || 2.300 kg/m³
+|}
+
+== Einzelnachweise ==
+<references />
+
+== Weblinks ==
+* [https://example.test Beispiel]
+
+[[Kategorie:Baustoff]]

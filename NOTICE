@@ -30,3 +30,13 @@ Monitoring 29(11), e3077, https://doi.org/10.1002/stc.3077.
 BauLens fetches the 12 monthly structural metafiles on demand and does not redistribute
 them. Figures and results in docs/results/sensor.md and docs/figures/sensor/ are derived
 from these files.
+
+German Wikipedia articles on building materials (37 articles, revisions pinned in
+configs/datasets.yaml; list with links in DATA_LICENSES.md), Wikipedia contributors,
+Wikipedia - Die freie Enzyklopaedie, https://de.wikipedia.org
+Licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/); edits
+before 7 June 2023 under CC BY-SA 3.0, which permits adaptation under 4.0.
+BauLens fetches the wikitext on demand and does not redistribute the articles. The gold
+quotes in data/retrieval/questions.yaml, the recorded answers in
+data/retrieval_replays/answers/ and data/retrieval/review.yaml contain short excerpts
+from or answers derived from these articles and are distributed under CC BY-SA 4.0.
