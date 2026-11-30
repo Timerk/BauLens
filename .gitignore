@@ -16,6 +16,10 @@ htmlcov/
 !/data/report_replays/qwen2.5_3b.jsonl
 !/data/report_replays/llama3.2_3b.jsonl
 !/data/report_replays/gemma3_4b.jsonl
+!/data/retrieval/
+!/data/retrieval/*.yaml
+!/data/retrieval_replays/
+!/data/retrieval_replays/*.jsonl
 /models/
 /artifacts/
 /reports/
