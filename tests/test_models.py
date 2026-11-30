@@ -1,11 +1,15 @@
 """Offline checks for the bundle format and verified publication."""
 
+import asyncio
 import json
 import stat
+from collections.abc import AsyncIterator, Callable
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
+from struct import pack
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from zlib import crc32
 
 import httpx
 import pytest
@@ -44,6 +48,12 @@ def strength_generation(tmp_path: Path) -> Path:
     )
     publish_fit(staging, model_dir)
     return next((model_dir / "generations").iterdir())
+
+
+def _write_sums(archive: Path) -> None:
+    archive.with_name("SHA256SUMS").write_text(
+        f"{sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n", encoding="utf-8"
+    )
 
 
 def test_pack_is_reproducible_and_writes_release_manifest(
@@ -106,10 +116,11 @@ def test_fetch_release_is_idempotent_and_rejects_bad_archive_digest(
 
     def respond(request: httpx.Request) -> httpx.Response:
         assert str(request.url) == release_url
-        return httpx.Response(200, content=payload)
+        return httpx.Response(200, stream=httpx.ByteStream(payload))
 
     install = tmp_path / "installed"
-    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    try:
         fetch = partial(
             fetch_models,
             ("strength",),
@@ -133,6 +144,8 @@ def test_fetch_release_is_idempotent_and_rejects_bad_archive_digest(
             fetch()
         assert pointer.read_bytes() == before
         assert list(installed.parent.iterdir()) == [installed]
+    finally:
+        asyncio.run(client.aclose())
 
 
 @pytest.mark.parametrize("name", ["../escape", "/absolute", "C:\\escape", "symlink"])
@@ -147,13 +160,14 @@ def test_fetch_rejects_unsafe_archive(
     with ZipFile(archive, "w") as package:
         package.writestr("bundle.json", b"{}")
         package.writestr(entry, b"payload")
-    (tmp_path / "SHA256SUMS").write_text(
-        f"{sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n", encoding="utf-8"
-    )
+    _write_sums(archive)
     install = tmp_path / "installed"
     monkeypatch.setattr(models_cli, "fetch_models", partial(fetch_models, artifacts_dir=install))
-    result = CliRunner().invoke(app, ["models", "fetch", "--from", str(archive)])
+    result = CliRunner().invoke(
+        app, ["models", "fetch", "--trust-local-bundle", "--from", str(archive)]
+    )
     assert result.exit_code == 1
+    assert "deserialized with joblib" in result.stderr
     assert "unsafe archive entry" in result.stderr
     assert list(install.iterdir()) == []
     assert not (tmp_path / "escape").exists()
@@ -167,30 +181,37 @@ def test_fetch_rechecks_generation_hashes(strength_generation: Path, tmp_path: P
         for name in original.namelist():
             content = b"tampered" if name == MODEL_PATH else original.read(name)
             changed.writestr(name, content)
-    (out / "SHA256SUMS").write_text(
-        f"{sha256(tampered.read_bytes()).hexdigest()}  {tampered.name}\n", encoding="utf-8"
-    )
+    _write_sums(tampered)
     with pytest.raises(BundleError, match=r"SHA-256 mismatch for pipeline\.joblib"):
-        fetch_models(("strength",), source=tampered, artifacts_dir=tmp_path / "installed")
+        fetch_models(
+            ("strength",),
+            source=tampered,
+            trust_local_bundle=True,
+            artifacts_dir=tmp_path / "installed",
+        )
     assert not list((tmp_path / "installed").glob("*/model/current.json"))
 
 
-def test_fetch_limits_uncompressed_size(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("compressed", [False, True])
+def test_fetch_rejects_large_files_and_compression(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, compressed: bool
+) -> None:
     archive = tmp_path / "oversized.zip"
-    with ZipFile(archive, "w", compression=ZIP_DEFLATED) as package:
+    with ZipFile(archive, "w") as package:
         package.writestr("bundle.json", b"{}")
-        package.writestr(MODEL_PATH, b"0" * 4096)
-    (tmp_path / "SHA256SUMS").write_text(
-        f"{sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n", encoding="utf-8"
-    )
-    monkeypatch.setattr(models, "MAX_BUNDLE_BYTES", 2048)
+        package.writestr(
+            MODEL_PATH, b"0" * 4096, compress_type=ZIP_DEFLATED if compressed else None
+        )
+    _write_sums(archive)
+    monkeypatch.setattr(models, "MAX_FILE_BYTES", 2048)
     install = tmp_path / "installed"
-    with pytest.raises(BundleError, match="extraction size or file count limit"):
-        fetch_models(("strength",), source=archive, artifacts_dir=install)
+    message = "unsafe archive entry" if compressed else "exceeds the per-file size limit"
+    with pytest.raises(BundleError, match=message):
+        fetch_models(("strength",), source=archive, trust_local_bundle=True, artifacts_dir=install)
     assert list(install.iterdir()) == []
 
 
-def test_offline_local_pack_and_released_asset_use_their_own_checksums(
+def test_offline_release_requires_committed_digest_and_generation(
     strength_generation: Path, tmp_path: Path
 ) -> None:
     out = tmp_path / "bundles"
@@ -198,10 +219,8 @@ def test_offline_local_pack_and_released_asset_use_their_own_checksums(
         ("strength",), out, artifacts_dir=tmp_path / "trained", write_manifest="v0.1.0"
     )
     manifest = out / "models.yaml"
+    release_yaml = manifest.read_text(encoding="utf-8")
     valid = sha256(archive.read_bytes()).hexdigest()
-    manifest.write_text(
-        manifest.read_text(encoding="utf-8").replace(valid, "b" * 64), encoding="utf-8"
-    )
     fetch = partial(
         fetch_models,
         ("strength",),
@@ -209,7 +228,178 @@ def test_offline_local_pack_and_released_asset_use_their_own_checksums(
         manifest_path=manifest,
         artifacts_dir=tmp_path / "installed",
     )
-    with pytest.raises(BundleError, match="SHA-256 mismatch for archive"):
-        fetch(tag="v0.1.0")
+    manifest.write_text(release_yaml.replace(valid, "b" * 64), encoding="utf-8")
+    for tag in (None, "v0.1.0"):
+        with pytest.raises(BundleError, match="SHA-256 mismatch for archive"):
+            fetch(tag=tag)
+    manifest.write_text(release_yaml.replace(strength_generation.name, "b" * 32), encoding="utf-8")
+    with pytest.raises(BundleError, match="generation ID does not match"):
+        fetch()
+    manifest.write_text(
+        release_yaml.replace(valid, "TODO-to-fill-at-release").replace(
+            strength_generation.name, "TODO-to-fill-at-release"
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(BundleError, match="pending publication"):
+        fetch()
+    renamed = archive.with_name("unlisted.zip")
+    renamed.write_bytes(archive.read_bytes())
+    _write_sums(renamed)
+    with pytest.raises(BundleError, match="is not listed"):
+        fetch(source=renamed)
+    (installed,) = fetch(source=renamed, trust_local_bundle=True)
+    assert installed.name == strength_generation.name
+
+    manifest.write_text(release_yaml, encoding="utf-8")
+    (out / "SHA256SUMS").write_text("irrelevant to release verification", encoding="utf-8")
     (installed,) = fetch()
     assert installed.name == strength_generation.name
+
+
+def test_fetch_rejects_zip_unicode_path_extra(tmp_path: Path) -> None:
+    archive = tmp_path / "ambiguous.zip"
+    entry = ZipInfo("original.txt")
+    alternate_name = b"alternate.txt"
+    entry.extra = pack("<HHBI", 0x7075, 5 + len(alternate_name), 1, crc32(b"original.txt"))
+    entry.extra += alternate_name
+    with ZipFile(archive, "w") as package:
+        package.writestr("bundle.json", b"{}")
+        package.writestr(entry, b"payload")
+    _write_sums(archive)
+    install = tmp_path / "installed"
+    with pytest.raises(BundleError, match="unsafe archive entry"):
+        fetch_models(("strength",), source=archive, trust_local_bundle=True, artifacts_dir=install)
+    assert list(install.iterdir()) == []
+
+
+@pytest.mark.parametrize("size_limit", [True, False])
+def test_zip_directory_is_bounded_before_zipfile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size_limit: bool
+) -> None:
+    archive = tmp_path / "directory.zip"
+    with ZipFile(archive, "w") as package:
+        package.writestr("bundle.json", b"{}")
+        package.writestr("metadata.json", b"{}")
+    if size_limit:
+        monkeypatch.setattr(models, "MAX_CENTRAL_DIRECTORY_BYTES", 50)
+        message = "central directory exceeds"
+    else:
+        contents = archive.read_bytes()
+        # Both EOCD count fields claim one record, but two are present.
+        archive.write_bytes(contents[:-14] + pack("<HH", 1, 1) + contents[-10:])
+        message = "does not match its declared record count"
+    _write_sums(archive)
+
+    def unexpected_zipfile(*args: object) -> None:
+        pytest.fail("ZipFile should only open after the central directory preflight")
+
+    monkeypatch.setattr(models, "ZipFile", unexpected_zipfile)
+    with pytest.raises(BundleError, match=message):
+        fetch_models(
+            ("strength",),
+            source=archive,
+            trust_local_bundle=True,
+            artifacts_dir=tmp_path / "installed",
+        )
+
+
+def _mock_download(path: Path, respond: Callable[[httpx.Request], httpx.Response]) -> None:
+    async def download() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            await models._download_release(httpx.URL("https://github.com/asset"), path, client)
+
+    asyncio.run(download())
+
+
+def test_download_checks_redirects_and_closes_their_bodies_unread(tmp_path: Path) -> None:
+    class RedirectBody(httpx.AsyncByteStream):
+        closed = False
+        read = False
+
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            self.read = True
+            yield b"redirect body must not be read"
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    bodies: list[RedirectBody] = []
+    seen: list[str] = []
+    hosts = ["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"]
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert all(body.closed for body in bodies)
+        assert request.headers["Accept-Encoding"] == "identity"
+        seen.append(request.url.host)
+        if len(seen) == len(hosts):
+            return httpx.Response(200, stream=httpx.ByteStream(b"asset"))
+        body = RedirectBody()
+        bodies.append(body)
+        return httpx.Response(
+            302, headers={"Location": f"https://{hosts[len(seen)]}/asset"}, stream=body
+        )
+
+    archive = tmp_path / "download.zip"
+    _mock_download(archive, respond)
+    assert seen == hosts
+    assert not any(body.read for body in bodies)
+    assert archive.read_bytes() == b"asset"
+
+
+@pytest.mark.parametrize(
+    ("location", "requests", "message"),
+    [
+        ("http://github.com/asset", 1, "allowed GitHub HTTPS hosts"),
+        ("https://example.org/asset", 1, "allowed GitHub HTTPS hosts"),
+        ("https://github.com:444/asset", 1, "allowed GitHub HTTPS hosts"),
+        ("/asset", models.MAX_REDIRECTS + 1, "redirect limit"),
+    ],
+)
+def test_download_rejects_disallowed_redirects(
+    tmp_path: Path, location: str, requests: int, message: str
+) -> None:
+    seen = 0
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal seen
+        seen += 1
+        assert request.url == httpx.URL("https://github.com/asset")
+        return httpx.Response(302, headers={"Location": location}, stream=httpx.ByteStream(b""))
+
+    archive = tmp_path / "download.zip"
+    with pytest.raises(BundleError, match=message):
+        _mock_download(archive, respond)
+    assert seen == requests
+    assert not archive.exists()
+
+
+def test_download_limits_final_body(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(models, "MAX_BUNDLE_BYTES", 4)
+    archive = tmp_path / "download.zip"
+    with pytest.raises(BundleError, match="archive exceeds the size limit"):
+        _mock_download(
+            archive, lambda request: httpx.Response(200, stream=httpx.ByteStream(b"12345"))
+        )
+    assert archive.stat().st_size <= 4
+
+
+def test_download_deadline_interrupts_stalled_body(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class StalledBody(httpx.AsyncByteStream):
+        closed = False
+
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield b"first chunk"
+            await asyncio.Event().wait()
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    monkeypatch.setattr(models, "DOWNLOAD_DEADLINE_SECONDS", 0.25)
+    body = StalledBody()
+    archive = tmp_path / "download.zip"
+    with pytest.raises(TimeoutError):
+        _mock_download(archive, lambda request: httpx.Response(200, stream=body))
+    assert body.closed

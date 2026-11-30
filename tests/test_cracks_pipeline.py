@@ -143,7 +143,9 @@ def test_model_bundle_round_trip(smoke_run: SmokeRun, tmp_path: Path) -> None:
     original = load_published(smoke_run.model_dir, require_onnx=True)
     (archive,) = pack_models(("cracks",), tmp_path / "bundles", artifacts_dir=smoke_run.root.parent)
     install_dir = tmp_path / "installed"
-    (installed,) = fetch_models(("cracks",), source=archive, artifacts_dir=install_dir)
+    (installed,) = fetch_models(
+        ("cracks",), source=archive, trust_local_bundle=True, artifacts_dir=install_dir
+    )
     assert installed.name == original.directory.name
     assert {path.name for path in installed.iterdir()} == {
         path.name for path in original.directory.iterdir()

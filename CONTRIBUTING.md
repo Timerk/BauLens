@@ -13,10 +13,20 @@ Run `uv sync --locked` followed by `make all` or the equivalent commands in
 repository's Git hooks, or run `uv run --locked pre-commit run --all-files` on demand. Use
 `uv lock` after an intentional dependency change and commit the updated `uv.lock`.
 
-For a model release, run `uv run --locked baulens models pack --write-manifest <tag>` from the
-checkout with the trained generations. Publish the two ZIPs, their JSON manifests and `SHA256SUMS`
-with `gh release create`, then copy `dist/models/models.yaml` to `configs/models.yaml` and commit
-that manifest.
+## Model releases
+
+1. Run `uv run --locked baulens models pack --write-manifest <tag>` from the checkout with the
+   trained generations. Keep the two ZIPs, their JSON manifests and `SHA256SUMS` in `dist/models/`.
+2. Copy `dist/models/models.yaml` to `configs/models.yaml`. Open and merge a PR that commits the
+   generated manifest with the real hashes.
+3. Tag the resulting commit on `main`. Push the tag and run `gh release create <tag> --verify-tag`
+   with the same ZIPs, JSON manifests and `SHA256SUMS` from step 1.
+4. In a fresh checkout of the tag, run `uv sync --locked` and
+   `uv run --locked baulens models fetch --tag <tag>` to verify that both assets install.
+
+The strength sidecar does not record a split checksum or creation timestamp, so the bundle JSON
+stores `split_checksum` and `created_at` as `null`. Strength uses a grouped holdout by concrete
+mix design.
 
 ## Pipeline conventions
 

@@ -10,9 +10,10 @@ is an evaluated, gated, experimental opt-in ([results](docs/results/report.md)).
 
 ## Run locally
 
-The API loads trained models from `artifacts/`; weights are not in git. Train them first with
-`make data strength cracks` (roughly 20 min for strength and 45 min for the crack model on a
-laptop CPU). Without them the API still starts and reports the missing components in `/health` and the dashboard.
+The API loads trained models from `artifacts/`. [Fetch them](#getting-the-trained-models) or run
+`make data strength cracks` to train them (roughly 20 min for strength and 45 min for the crack
+model on a laptop CPU). Without models, the API still starts and reports missing components in
+`/health` and the dashboard.
 
 With uv, in two terminals:
 
@@ -38,15 +39,20 @@ named volume with a one-shot `ollama-pull` service. See
 
 ## Getting the trained models
 
-After a model release is listed in [`configs/models.yaml`](configs/models.yaml), install both trained
-models from the checkout with `uv run --locked baulens models fetch`. Use `--module strength` or
-`--module cracks` for one model, and `--tag v0.1.0` to select a listed release. The command checks
-the ZIP and each model file, then switches the active generation under `artifacts/<module>/model/`.
+Once a model release is published, install both trained models with
+`uv run --locked baulens models fetch`. Use `--module strength` or `--module cracks` for one model,
+and `--tag v0.1.0` to select a release listed in [`configs/models.yaml`](configs/models.yaml). The
+command checks the ZIP and each model file, then switches the active generation under
+`artifacts/<module>/model/`.
 
 For an offline install, run `uv run --locked baulens models fetch --from path/to/baulens-strength.zip`.
-Keep the release asset name and pass `--tag` to verify it against a specific published release.
-For a local pack, keep its trusted `SHA256SUMS` next to the ZIP and omit `--tag`.
-Only install models from sources you trust.
+Keep the release asset name. Fetch checks the archive SHA-256 and generation ID against the
+committed manifest for its default tag or the tag you pass with `--tag`.
+
+For a bundle you packed yourself, keep its `SHA256SUMS` next to the ZIP and use
+`models fetch --trust-local-bundle --from <zip>`. Only use this flag for bundles you made
+yourself. Strength models are deserialized with joblib, which can execute code when loading
+a model.
 
 To train your own models, follow the [strength](#strength) or [cracks](#cracks) steps below.
 

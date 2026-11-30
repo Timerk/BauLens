@@ -1,6 +1,5 @@
 """CLI for packaging and fetching trained model generations."""
 
-import zlib
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -65,10 +64,22 @@ def fetch(
         Path | None,
         typer.Option("--from", help="Install one local ZIP.", exists=True, dir_okay=False),
     ] = None,
+    trust_local_bundle: Annotated[
+        bool,
+        typer.Option(help="Install a bundle you packed yourself using its adjacent SHA256SUMS."),
+    ] = False,
 ) -> None:
     """Verify and install published bundles or a local ZIP."""
+    if trust_local_bundle and source is not None and tag is None:
+        typer.echo(
+            "Only trust bundles you made yourself. Strength models are deserialized with joblib, "
+            "which can execute code from the bundle when the model is loaded.",
+            err=True,
+        )
     try:
-        paths = fetch_models(module.modules, tag=tag, source=source)
+        paths = fetch_models(
+            module.modules, tag=tag, source=source, trust_local_bundle=trust_local_bundle
+        )
     except (
         BundleError,
         ArtifactError,
@@ -76,10 +87,11 @@ def fetch(
         ValueError,
         EOFError,
         BadZipFile,
-        zlib.error,
+        NotImplementedError,
         YAMLError,
         Timeout,
         httpx.HTTPError,
+        httpx.InvalidURL,
     ) as error:
         typer.echo(f"Model fetch error: {error}", err=True)
         raise typer.Exit(code=1) from error

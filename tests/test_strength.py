@@ -385,7 +385,9 @@ def test_strength_cli_smoke_and_predictor_round_trip(
     assert output == StrengthPredictor.load(model_dir).predict(mix)
     (archive,) = pack_models(("strength",), tmp_path / "bundles", artifacts_dir=source_dir)
     install_dir = tmp_path / "installed"
-    (installed,) = fetch_models(("strength",), source=archive, artifacts_dir=install_dir)
+    (installed,) = fetch_models(
+        ("strength",), source=archive, trust_local_bundle=True, artifacts_dir=install_dir
+    )
     assert installed.name == current
     assert {path.name: path.read_bytes() for path in installed.iterdir()} == {
         path.name: path.read_bytes() for path in generation.iterdir()
