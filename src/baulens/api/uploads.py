@@ -16,12 +16,14 @@ Supported image modes and how they reach the model as 8-bit RGB:
 - ``1``, ``L``, ``RGB``, ``CMYK`` (JPEG), ``P`` without transparency: converted directly.
 - ``I;16``/``I;16B``/``I;16L``/``I`` (16-bit greyscale PNG): scaled linearly from
   0-65535 to 0-255, so a 16-bit image keeps its contrast instead of saturating to white.
-- ``LA``, ``RGBA``, ``PA`` and ``P`` with a transparency entry: composited on a white
-  background, so fully transparent pixels are white and cannot influence the
+- Transparency in any PNG encoding (``LA``/``RGBA``/``PA`` alpha, a palette transparency
+  table, or a ``tRNS`` colour key on ``L``, ``RGB`` or 16-bit greyscale): composited on a
+  white background, so fully transparent pixels are white and cannot influence the
   classification as hidden content.
 - Anything else (e.g. ``F``, ``I;16`` with alpha, ``YCbCr`` PNGs) is rejected with 415.
 
-EXIF orientation is applied last, so the model and every preview see the image upright.
+EXIF orientation is applied to the converted image, so the model and every preview see the
+image upright.
 """
 
 import base64
@@ -33,7 +35,7 @@ from pathlib import PurePath
 
 import numpy as np
 from fastapi import UploadFile
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, UnidentifiedImageError
 
 from baulens.schemas import ImageMetadata
 
@@ -43,6 +45,17 @@ _DIRECT_MODES = {"1", "L", "RGB", "CMYK", "P"}
 _SIXTEEN_BIT_MODES = {"I;16", "I;16B", "I;16L", "I"}
 _ALPHA_MODES = {"LA", "RGBA", "PA"}
 _BACKGROUND = (255, 255, 255)
+_ORIENTATION = 0x0112
+_TRANSPOSE = {
+    2: Image.Transpose.FLIP_LEFT_RIGHT,
+    3: Image.Transpose.ROTATE_180,
+    4: Image.Transpose.FLIP_TOP_BOTTOM,
+    5: Image.Transpose.TRANSPOSE,
+    6: Image.Transpose.ROTATE_270,
+    7: Image.Transpose.TRANSVERSE,
+    8: Image.Transpose.ROTATE_90,
+}
+"""EXIF orientation -> transpose, as in ``PIL.ImageOps.exif_transpose``."""
 _CHUNK = 64 * 1024
 
 
@@ -77,19 +90,30 @@ async def read_limited(upload: UploadFile, max_bytes: int) -> bytes:
     return bytes(buffer)
 
 
+def _on_white(rgba: Image.Image) -> Image.Image:
+    background = Image.new("RGBA", rgba.size, (*_BACKGROUND, 255))
+    return Image.alpha_composite(background, rgba).convert("RGB")
+
+
 def to_rgb(image: Image.Image) -> Image.Image:
-    """8-bit RGB following the mode contract in the module docstring."""
+    """8-bit RGB following the mode contract in the module docstring.
+
+    Transparency is honoured however the PNG encodes it: an alpha channel, a palette
+    transparency table, or a ``tRNS`` colour key on an RGB, greyscale or 16-bit greyscale
+    image. Transparent pixels become white.
+    """
     mode = image.mode
-    if mode == "P" and "transparency" in image.info:
-        image, mode = image.convert("RGBA"), "RGBA"
+    key = image.info.get("transparency")
     if mode in _SIXTEEN_BIT_MODES:
         samples = np.asarray(image, dtype=np.float64)
         scaled = np.clip(np.rint(samples / 257.0), 0, 255).astype(np.uint8)
+        if isinstance(key, int) and not isinstance(key, bool):
+            scaled[samples == key] = 255
         return Image.fromarray(scaled, mode="L").convert("RGB")
+    if key is not None and mode in _DIRECT_MODES - {"CMYK"}:
+        return _on_white(image.convert("RGBA"))
     if mode in _ALPHA_MODES:
-        rgba = image.convert("RGBA")
-        background = Image.new("RGBA", rgba.size, (*_BACKGROUND, 255))
-        return Image.alpha_composite(background, rgba).convert("RGB")
+        return _on_white(image.convert("RGBA"))
     if mode in _DIRECT_MODES:
         return image.convert("RGB")
     raise UploadRejectedError(415, f"unsupported image mode {mode}")
@@ -125,8 +149,13 @@ def decode_image(
     try:
         with Image.open(io.BytesIO(content), formats=[expected]) as image:
             image.load()
-            upright = ImageOps.exif_transpose(image)
-            rgb = to_rgb(upright)
+            # Convert first, while the transparency information is still attached, then
+            # apply the EXIF orientation of the original to the RGB result.
+            orientation = image.getexif().get(_ORIENTATION, 1)
+            rgb = to_rgb(image)
+            method = _TRANSPOSE.get(orientation)
+            if method is not None:
+                rgb = rgb.transpose(method)
     except UploadRejectedError:
         raise
     except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as error:

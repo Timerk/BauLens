@@ -10,20 +10,24 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from baulens.api import create_app
 from baulens.api.models import RecordedCase, ReportRequest, ReportResponse
 from baulens.api.report_service import (
+    PUBLIC_NOTES,
     GeneratorReportService,
     LiveClientFactory,
     ReportBusyError,
     ReportRequestError,
+    ReportUnavailableError,
+    build_report_service,
 )
 from baulens.config import ApiConfig, ReportConfig, Settings, load_config
 from baulens.paths import project_path
-from baulens.report import FakeClient, LLMClient
+from baulens.report import FakeClient, LLMClient, LLMError, OllamaClient
 from baulens.report.clients import GenerationOptions
 from baulens.report.prompting import ChatMessage, load_prompt
 from baulens.report.replay import load_records, replay_path
@@ -34,7 +38,10 @@ REPORT_CONFIG = load_config(Path("configs/report.yaml"), ReportConfig)
 
 
 def service(
-    factory: LiveClientFactory | None = None, *, deadline_s: float = 30.0
+    factory: LiveClientFactory | None = None,
+    *,
+    deadline_s: float = 30.0,
+    ready: Callable[[str], bool] = lambda model: True,
 ) -> GeneratorReportService:
     def unused(model: str, timeout_s: float) -> LLMClient:
         raise AssertionError("no live client expected")
@@ -44,6 +51,7 @@ def service(
         live_factory=factory or unused,
         live_max_concurrent=1,
         live_deadline_s=deadline_s,
+        live_ready=ready,
     )
 
 
@@ -153,13 +161,15 @@ def test_live_narrative_from_a_fake_model(
 ) -> None:
     recorded, _ = outcomes["passed"]
     calls: list[tuple[str, float]] = []
+    fake = FakeClient(_recorded_replies(recorded.case.case_id), model=MODEL)
 
     def factory(model: str, timeout_s: float) -> LLMClient:
         calls.append((model, timeout_s))
-        return FakeClient(_recorded_replies(recorded.case.case_id), model=model)
+        return fake
 
     response = service(factory).generate(ReportRequest(case=recorded.case, source="live"))
-    assert calls == [(MODEL, 30.0)]
+    assert [model for model, _ in calls] == [MODEL] * len(fake.calls)
+    assert all(0 < budget <= 30.0 for _, budget in calls)
     assert response.narrative_source == "llm_experimental"
     assert response.experimental and not response.replayed
     assert response.narrative_check == "passed"
@@ -235,8 +245,123 @@ def test_only_one_live_narrative_runs_at_a_time() -> None:
     finally:
         release.set()
         worker.join()
-    # The slot is free again once the first request has finished.
+    # The slot is free again once the first request has failed.
     assert reports.generate(ReportRequest(case=case)).status == "template"
+
+
+def test_live_slot_is_reusable_after_a_failure_and_a_timeout(
+    outcomes: dict[str, tuple[RecordedCase, ReportResponse]],
+) -> None:
+    recorded, _ = outcomes["passed"]
+    mode = {"behaviour": "fail"}
+
+    working = FakeClient(_recorded_replies(recorded.case.case_id), model=MODEL)
+
+    def factory(model: str, timeout_s: float) -> LLMClient:
+        if mode["behaviour"] == "fail":
+            raise LLMError("connection refused")
+        if mode["behaviour"] == "slow":
+            return FakeClient(lambda messages: time.sleep(0.5) or "{}", model=model)
+        return working
+
+    reports = service(factory, deadline_s=0.2)
+    request = ReportRequest(case=recorded.case, source="live")
+    assert reports.generate(request).narrative_check == "no_output"  # failure
+    mode["behaviour"] = "slow"
+    assert reports.generate(request).narrative_check == "no_output"  # timeout
+    mode["behaviour"] = "ok"
+    reports._live_deadline_s = 30.0  # a normal budget for the last request
+    assert reports.generate(request).narrative_check == "passed"
+
+
+def test_late_valid_reply_is_discarded(
+    outcomes: dict[str, tuple[RecordedCase, ReportResponse]],
+) -> None:
+    recorded, _ = outcomes["passed"]
+    replies = _recorded_replies(recorded.case.case_id)
+
+    def late(messages: Sequence[ChatMessage]) -> str:
+        time.sleep(0.4)
+        return replies[0]
+
+    fake = FakeClient(late, model=MODEL)
+    started = time.monotonic()
+    response = service(lambda model, timeout_s: fake, deadline_s=0.1).generate(
+        ReportRequest(case=recorded.case, source="live")
+    )
+    assert time.monotonic() - started < 0.35  # did not wait for the late reply
+    assert response.narrative_source == "template"
+    assert (response.status, response.narrative_check) == ("error", "no_output")
+    assert response.note == PUBLIC_NOTES["error"]
+
+
+def test_retries_get_only_the_remaining_budget() -> None:
+    case = service().recorded_cases()[0].case
+    budgets: list[float] = []
+
+    def slow_invalid(messages: Sequence[ChatMessage]) -> str:
+        time.sleep(0.15)
+        return "not json"
+
+    fake = FakeClient(slow_invalid, model=MODEL)
+
+    def factory(model: str, timeout_s: float) -> LLMClient:
+        budgets.append(timeout_s)
+        return fake
+
+    service(factory, deadline_s=2.0).generate(ReportRequest(case=case, source="live"))
+    assert len(budgets) == 2  # initial call and one schema retry
+    assert budgets[1] <= budgets[0] - 0.1  # Windows clocks tick in ~15 ms steps
+
+
+def test_upstream_diagnostics_never_reach_the_response() -> None:
+    case = service().recorded_cases()[0].case
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502, text="SECRET-DIAGNOSTIC upstream stack trace")
+
+    def factory(model: str, timeout_s: float) -> LLMClient:
+        return OllamaClient(
+            "http://ollama:11434",
+            model,
+            timeout_s=timeout_s,
+            transport=httpx.MockTransport(upstream),
+        )
+
+    response = service(factory).generate(ReportRequest(case=case, source="live"))
+    assert "SECRET-DIAGNOSTIC" not in response.model_dump_json()
+    assert response.note == PUBLIC_NOTES["error"]
+    assert response.narrative_source == "template"
+
+
+def test_live_model_must_be_ready() -> None:
+    case = service().recorded_cases()[0].case
+    reports = service(ready=lambda model: False)
+    with pytest.raises(ReportUnavailableError, match="noch nicht bereit"):
+        reports.generate(ReportRequest(case=case, source="live"))
+    assert reports.generate(ReportRequest(case=case)).narrative_source == "template"
+
+
+def test_live_requests_use_the_configured_live_model() -> None:
+    case = service().recorded_cases()[0].case
+    with pytest.raises(ReportRequestError, match="live generation uses"):
+        service().generate(ReportRequest(case=case, source="live", model="qwen2.5:3b"))
+
+
+def test_an_unlisted_live_model_disables_only_live_generation() -> None:
+    config = load_config(Path("configs/smoke/api.yaml"), ApiConfig).model_copy(
+        update={"report_config": Path("configs/report.yaml")}
+    )
+    settings = Settings(_env_file=None, BAULENS_LLM_MODEL="other:7b")  # type: ignore[call-arg]
+    reports = build_report_service(config, settings, live_ready=lambda model: True)
+    assert reports.status().ready
+    assert "live generation is disabled" in reports.status().detail
+    case = reports.recorded_cases()[0].case
+    with pytest.raises(ReportUnavailableError, match="not in the report config"):
+        reports.generate(ReportRequest(case=case, source="live"))
+    assert reports.generate(ReportRequest(case=case)).narrative_source == "template"
+    good = Settings(_env_file=None, BAULENS_LLM_MODEL="qwen2.5:3b")  # type: ignore[call-arg]
+    assert build_report_service(config, good).status().detail.endswith("live model qwen2.5:3b")
 
 
 def test_unknown_models_are_rejected() -> None:

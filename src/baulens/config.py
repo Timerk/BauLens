@@ -181,6 +181,12 @@ class Settings(BaseSettings):
 
     ollama_host: HttpUrl = HttpUrl("http://localhost:11434")
     llm_mode: Literal["live", "replay"] = Field(default="live", validation_alias="BAULENS_LLM_MODE")
+    llm_model: str | None = Field(
+        default=None,
+        validation_alias="BAULENS_LLM_MODEL",
+        pattern=r"^[A-Za-z0-9._:/-]{1,64}$",
+        description="Live narrative model; must be in the report config (default: default_model)",
+    )
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):

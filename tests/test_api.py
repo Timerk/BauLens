@@ -212,6 +212,26 @@ def test_palette_transparency_is_composited_on_white() -> None:
     assert _pixel(_png(image, transparency=0)) == (255, 255, 255)
 
 
+@pytest.mark.parametrize(
+    ("image", "key"),
+    [
+        (Image.new("RGB", (8, 8), (0, 0, 0)), (0, 0, 0)),
+        (Image.new("L", (8, 8), 0), 0),
+        (Image.fromarray(np.zeros((8, 8), dtype=np.uint16)), 0),
+    ],
+    ids=["rgb-trns", "grey-trns", "grey16-trns"],
+)
+def test_colour_key_transparency_is_composited_on_white(
+    client: TestClient, image: Image.Image, key: object
+) -> None:
+    content = _png(image, transparency=key)
+    assert "transparency" in Image.open(io.BytesIO(content)).info
+    assert _pixel(content) == (255, 255, 255)
+    # Through the upload path too: the model input preview is white, not black.
+    body = upload(client, content, "image/png", "trns.png", "?gradcam=true").json()
+    assert _decoded(body["preview_jpeg_base64"]).convert("RGB").getpixel((3, 3)) >= (250,) * 3
+
+
 def test_unsupported_modes_are_rejected() -> None:
     with pytest.raises(UploadRejectedError) as raised:
         to_rgb(Image.new("F", (4, 4)))
@@ -334,7 +354,16 @@ def test_tampered_artifacts_are_reported_not_loaded(artifacts: Path, tmp_path: P
         assert tampered.post(f"{V1}/strength/predict", json=MIX).status_code == 200
 
 
-@pytest.mark.parametrize("scores", [None, [], "x", {"mae": "high", "rmse": True}])
+@pytest.mark.parametrize(
+    "scores",
+    [
+        None,
+        [],
+        "x",
+        {"mae": "high", "rmse": True},
+        {"mae": float("nan"), "rmse": float("inf"), "r2": 10**400},
+    ],
+)
 def test_malformed_optional_metrics_are_ignored(
     artifacts: Path, tmp_path: Path, scores: object
 ) -> None:
@@ -360,6 +389,19 @@ def test_report_defaults_to_code_findings_and_template_narrative(client: TestCli
     assert origins["rissbefund"] == "code"
     assert origins["empfehlung"] == "template"
     assert body["checks"] and all(check["status"] == "ok" for check in body["checks"])
+
+
+def test_a_missing_report_prompt_only_disables_the_report(artifacts: Path, tmp_path: Path) -> None:
+    broken = tmp_path / "report.yaml"
+    text = Path("configs/report.yaml").read_text(encoding="utf-8")
+    broken.write_text(text.replace("prompt_template: report_v2", "prompt_template: missing_v9"))
+    with TestClient(create_app(api_config(artifacts, report_config=broken), settings())) as api:
+        health = api.get(f"{V1}/health").json()
+        assert not health["components"]["report"]["ready"]
+        assert health["components"]["strength"]["ready"]
+        assert api.post(f"{V1}/strength/predict", json=MIX).status_code == 200
+        case = {"case_id": "PB-1", "crack": CRACK}
+        assert api.post(f"{V1}/report", json={"case": case}).status_code == 503
 
 
 def test_report_without_model_from_a_broken_report_config(artifacts: Path) -> None:

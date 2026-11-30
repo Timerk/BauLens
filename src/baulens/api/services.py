@@ -7,6 +7,7 @@ working, the affected ones answer 503, and ``/health`` says why.
 
 import json
 import logging
+import math
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -95,16 +96,26 @@ def _training_rows(metadata: dict[str, Any]) -> int | None:
     return rows if isinstance(rows, int) else None
 
 
+def _finite(value: object) -> float | None:
+    """A finite float, or None for anything else (bool, NaN, inf, oversized int, text)."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
 def _numbers(values: object, allowed: set[str] | None = None) -> dict[str, float]:
-    """Numeric entries of an optional metrics mapping; anything malformed is dropped."""
+    """Finite numeric entries of an optional metrics mapping; anything malformed is dropped."""
     if not isinstance(values, dict):
         return {}
+    numbers = {str(key): _finite(value) for key, value in values.items()}
     return {
-        str(key): float(value)
-        for key, value in values.items()
-        if isinstance(value, int | float)
-        and not isinstance(value, bool)
-        and (allowed is None or key in allowed)
+        key: value
+        for key, value in numbers.items()
+        if value is not None and (allowed is None or key in allowed)
     }
 
 
