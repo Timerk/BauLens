@@ -11,7 +11,7 @@
 | Formats | PyTorch state dict `model.pt`, ONNX `model.onnx` (opset 18, dynamic batch axis) |
 | Code | `baulens.cracks` (`baulens cracks split / train / evaluate / export / benchmark`) |
 | Results | [docs/results/cracks.md](../results/cracks.md) |
-| Licence | Code MIT. Trained on Özgenel (2019), CC BY 4.0; weights are not distributed |
+| Licence | Code MIT. Trained on Özgenel (2019), CC BY 4.0, fine-tuned from torchvision's ImageNet-pretrained ResNet18 (BSD-3-Clause). Weights are published as a [release asset](https://github.com/Timerk/BauLens/releases/tag/v0.1.0); install with `baulens models fetch` |
 
 ## Intended use
 

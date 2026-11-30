@@ -33,7 +33,8 @@ flowchart LR
 - **Artifacts.** Each model directory holds immutable generations behind a `current.json`
   pointer ([`src/baulens/artifacts.py`](../src/baulens/artifacts.py)). The API resolves the
   pointer once at startup and verifies every file against the generation manifest. Weights
-  are produced by `make strength` and `make cracks` and are not in git.
+  are not in git: `baulens models fetch` installs the published release, or `make strength`
+  and `make cracks` train them.
 - **Startup.** Models load once in the FastAPI lifespan. A missing or tampered model makes
   only its component unavailable: the matching endpoints answer 503 and `GET /health`
   reports the reason and the versions of everything that did load.

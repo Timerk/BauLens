@@ -59,7 +59,9 @@ of a fitting tuple. Those 29 measurements had 4.48 MPa MAE. The other 64 tuples 
 `uv run --locked baulens strength train --config configs/strength.yaml` produces
 `artifacts/strength/model/current.json` and a generation under `model/generations/` containing the
 pipeline (about 67 KiB), metadata, CV diagnostics, and their checksum manifest. Ship the `model/`
-directory for inference. The loader follows the pointer and verifies the fitted files. Use a
+directory for inference, or install the published generation from the
+[v0.1.0 release](https://github.com/Timerk/BauLens/releases/tag/v0.1.0) with
+`uv run --locked baulens models fetch --module strength`, which verifies it against `configs/models.yaml`. The loader follows the pointer and verifies the fitted files. Use a
 trusted build with the same locked environment. Training needs the UCI workbook at the configured
 path, and inference can start as soon as training publishes the artifact.
 

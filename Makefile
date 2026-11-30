@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := all
-.PHONY: setup lint typecheck test smoke data strength cracks report api dashboard all
+.PHONY: setup lint typecheck test smoke data strength cracks report api dashboard demo all
 
 UV ?= uv
 RUN := $(UV) run --locked
@@ -44,3 +44,6 @@ api:
 
 dashboard:
 	cd apps/dashboard && $(RUN) streamlit run app.py
+
+demo:
+	docker compose --profile demo up --build
