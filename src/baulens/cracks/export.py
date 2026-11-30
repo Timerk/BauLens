@@ -24,6 +24,7 @@ from baulens.cracks.metadata import (
 )
 from baulens.cracks.model import model_from_weights
 from baulens.cracks.splits import ensure_splits
+from baulens.onnx_utils import strip_annotations
 from baulens.paths import project_path
 from baulens.seed import seed_everything
 
@@ -78,7 +79,25 @@ def parity(
     return diff_logit, diff_prob, same
 
 
-def export(config: CracksConfig) -> ExportResult:
+def _export_graph(model: nn.Module, config: CracksConfig) -> onnx.ModelProto:
+    with tempfile.TemporaryDirectory(prefix="baulens-onnx-") as scratch:
+        candidate = Path(scratch) / ONNX_FILE
+        torch.onnx.export(
+            model,
+            (torch.zeros(2, 3, config.image_size, config.image_size),),
+            str(candidate),
+            input_names=[INPUT_NAME],
+            output_names=list(OUTPUT_NAMES),
+            dynamic_shapes={INPUT_NAME: {0: torch.export.Dim("batch", min=1, max=4096)}},
+            opset_version=config.onnx_opset,
+            dynamo=True,
+            external_data=False,
+            verbose=False,
+        )
+        return onnx.load(candidate, load_external_data=False)
+
+
+def export(config: CracksConfig, *, sanitize_existing: bool = False) -> ExportResult:
     """Export the current generation's weights to ONNX and publish weights, graph and metadata
     together as a new generation, only if ``onnx.checker`` and the parity check pass.
 
@@ -95,6 +114,9 @@ def export(config: CracksConfig) -> ExportResult:
     metadata = published.metadata
     if metadata.threshold is None:
         raise ExportError("no validation threshold in metadata.json; run evaluate first")
+    existing_graph = published.onnx if sanitize_existing else None
+    if sanitize_existing and existing_graph is None:
+        raise ExportError("the current generation has no ONNX graph; run cracks export first")
     manifest = ensure_splits(config)
     verify_training_data(metadata, manifest, config)
     model = _WithProbability(model_from_weights(metadata.architecture, published.weights)).eval()
@@ -104,26 +126,19 @@ def export(config: CracksConfig) -> ExportResult:
     )
     batch = torch.stack([dataset[i][0] for i in range(len(dataset))])
 
-    with tempfile.TemporaryDirectory(prefix="baulens-onnx-") as scratch:
-        candidate = Path(scratch) / ONNX_FILE
-        torch.onnx.export(
-            model,
-            (torch.zeros(2, 3, config.image_size, config.image_size),),
-            str(candidate),
-            input_names=[INPUT_NAME],
-            output_names=list(OUTPUT_NAMES),
-            dynamic_shapes={INPUT_NAME: {0: torch.export.Dim("batch", min=1, max=4096)}},
-            opset_version=config.onnx_opset,
-            dynamo=True,
-            external_data=False,
-            verbose=False,
-        )
-        graph = candidate.read_bytes()
-    onnx.checker.check_model(onnx.load_from_string(graph), full_check=True)
+    onnx_model = (
+        onnx.load_from_string(existing_graph)
+        if existing_graph is not None
+        else _export_graph(model, config)
+    )
+    strip_annotations(onnx_model)
+    graph = onnx_model.SerializeToString()
+    onnx.checker.check_model(onnx_model, full_check=True)
+    opset = next(item.version for item in onnx_model.opset_import if item.domain in ("", "ai.onnx"))
     diff_logit, diff_prob, labels_identical = parity(model, graph, batch, metadata.threshold)
     result = ExportResult(
         onnx_path=ONNX_FILE,
-        opset=config.onnx_opset,
+        opset=opset,
         file_bytes=len(graph),
         parity_images=len(dataset),
         max_abs_diff_logit=diff_logit,
@@ -145,7 +160,14 @@ def export(config: CracksConfig) -> ExportResult:
         "sha256": hashlib.sha256(graph).hexdigest(),
         "onnx_version": onnx.__version__,
         "ort_version": ort.__version__,
+        "derived_from_generation": published.directory.name,
     }
-    generation = publish_model(paths.model_dir, metadata, published.weights, graph)
+    generation = publish_model(
+        paths.model_dir,
+        metadata,
+        published.weights,
+        graph,
+        expected_current=published.directory.name,
+    )
     write_json_atomic(paths.root / "export.json", asdict(result) | {"generation": generation.name})
     return result

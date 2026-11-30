@@ -188,13 +188,18 @@ def cracks_evaluate(config: CracksConfigOption = DEFAULT_CRACKS_CONFIG) -> None:
 
 
 @cracks_app.command("export")
-def cracks_export(config: CracksConfigOption = DEFAULT_CRACKS_CONFIG) -> None:
+def cracks_export(
+    config: CracksConfigOption = DEFAULT_CRACKS_CONFIG,
+    sanitize_existing: Annotated[
+        bool, typer.Option(help="Strip and verify the current ONNX graph without re-exporting it.")
+    ] = False,
+) -> None:
     """Export the concrete crack classifier as ONNX."""
     from baulens.cracks.export import ExportError, export
     from baulens.cracks.metadata import TrainingDataMismatchError
 
     try:
-        result = export(_cracks_config(config))
+        result = export(_cracks_config(config), sanitize_existing=sanitize_existing)
     except (ExportError, TrainingDataMismatchError, ArtifactError) as error:
         typer.echo(f"Export error: {error}", err=True)
         raise typer.Exit(code=1) from error

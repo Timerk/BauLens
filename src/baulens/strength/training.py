@@ -14,7 +14,7 @@ from filelock import FileLock
 from threadpoolctl import threadpool_limits  # type: ignore[import-untyped]
 
 from baulens.config import StrengthConfig
-from baulens.paths import project_path
+from baulens.paths import portable_config, project_path
 from baulens.seed import seed_everything
 from baulens.strength.artifacts import (
     CV_FOLDS_PATH,
@@ -111,7 +111,7 @@ def _train(config: StrengthConfig, root: Path) -> TrainResult:
         "features": winner.features,
         "parameters": params,
         "data_sha256": checksum,
-        "config": config.model_dump(mode="json"),
+        "config": portable_config(config.model_dump()),
         "rows_before_deduplication": len(frame) + duplicates,
         "exact_duplicates_removed": duplicates,
         "strength_bins": partitions.strength_bins,

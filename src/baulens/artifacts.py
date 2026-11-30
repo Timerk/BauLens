@@ -93,7 +93,9 @@ def current_generations(model_dir: Path) -> list[str]:
     return list(ids)
 
 
-def publish_generation(staging: Path, model_dir: Path, keep: int = 2) -> Path:
+def publish_generation(
+    staging: Path, model_dir: Path, keep: int = 2, *, expected_current: str | None = None
+) -> Path:
     """Checksum the staged files, publish them as a new generation and switch the pointer."""
     model_dir = model_dir.resolve()
     staging = staging.resolve()
@@ -105,11 +107,13 @@ def publish_generation(staging: Path, model_dir: Path, keep: int = 2) -> Path:
     checksums = {name: sha256((staging / name).read_bytes()).hexdigest() for name in files}
     write_json_atomic(staging / MANIFEST_FILE, checksums)
     with generation_lock(model_dir):
-        return _publish_locked(staging, model_dir, keep)
+        previous = current_generations(model_dir)
+        if expected_current is not None and previous[:1] != [expected_current]:
+            raise ArtifactError("the current generation changed during export; rerun export")
+        return _publish_locked(staging, model_dir, keep, previous)
 
 
-def _publish_locked(staging: Path, model_dir: Path, keep: int) -> Path:
-    previous = current_generations(model_dir)
+def _publish_locked(staging: Path, model_dir: Path, keep: int, previous: list[str]) -> Path:
     generations = model_dir / GENERATIONS_DIR
     generations.mkdir(exist_ok=True)
     generation = uuid4().hex

@@ -2,17 +2,19 @@
 
 import asyncio
 import json
+import pickletools
 import re
 import shutil
 import stat
+from codecs import BOM_UTF16_BE, BOM_UTF16_LE
 from collections.abc import Iterable
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from hashlib import file_digest
 from pathlib import Path
 from struct import Struct
 from tempfile import TemporaryDirectory
 from typing import Annotated, BinaryIO, Literal, Self
-from zipfile import ZIP_STORED, ZipFile, ZipInfo
+from zipfile import ZIP_STORED, BadZipFile, ZipFile, ZipInfo, is_zipfile
 
 import httpx
 import yaml
@@ -61,6 +63,9 @@ ZIP_END_RECORD = Struct("<4s4H2LH")
 ZIP_DIRECTORY_HEADER = Struct("<4s24x3H12x")
 CHECKSUMS = TypeAdapter(dict[str, Sha256])
 TAG = TypeAdapter(ReleaseTag)
+LOCAL_PATH = re.compile(
+    r"(?<!\w)[a-z]:[\\/]|\\users\\|(?<![\w./-])(?:file://)?/(?:home|users)/", re.I
+)
 
 
 class BundleError(RuntimeError):
@@ -217,6 +222,69 @@ def _sha256(path: Path) -> str:
         return file_digest(source, "sha256").hexdigest()
 
 
+def _json_strings(value: object) -> Iterable[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        yield from value.keys()
+        for item in value.values():
+            yield from _json_strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _json_strings(item)
+
+
+def _artifact_strings(path: Path) -> Iterable[str]:
+    if path.suffix.casefold() == ".onnx":
+        import onnx
+        from google.protobuf.message import DecodeError  # type: ignore[import-untyped]
+
+        from baulens.onnx_utils import iter_strings
+
+        try:
+            model = onnx.load(path, load_external_data=False)
+        except DecodeError as error:
+            raise BundleError(f"could not inspect {path.name}; re-export the generation") from error
+        yield from iter_strings(model)
+    elif path.suffix.casefold() == ".pt" and is_zipfile(path):
+        # torch.save stores pickle strings alongside separate binary tensor members.
+        with ZipFile(path) as archive:
+            for entry in archive.infolist():
+                yield entry.filename
+                if entry.filename.endswith(".pkl"):
+                    if entry.file_size > MAX_FILE_BYTES:
+                        raise BundleError(f"serialized metadata in {path.name} exceeds size limit")
+                    for _, value, _ in pickletools.genops(archive.read(entry)):
+                        if isinstance(value, str):
+                            yield value
+    elif path.suffix.casefold() == ".json":
+        yield from _json_strings(json.loads(path.read_bytes()))
+    else:
+        raw = path.read_bytes()
+        encoding = "utf-16" if raw.startswith((BOM_UTF16_LE, BOM_UTF16_BE)) else "utf-8-sig"
+        # Binary weights have no text encoding.
+        with suppress(UnicodeDecodeError):
+            yield raw.decode(encoding)
+
+
+def _check_release_paths(directory: Path, manifest: BundleManifest) -> None:
+    for name in manifest.files:
+        try:
+            leaked = any(LOCAL_PATH.search(value) for value in _artifact_strings(directory / name))
+        except BadZipFile as error:
+            raise BundleError(f"could not inspect {name}; re-export the generation") from error
+        if leaked:
+            hint = (
+                " Run 'baulens cracks export --sanitize-existing' for an existing ONNX graph."
+                if manifest.module == "cracks"
+                else ""
+            )
+            raise BundleError(
+                f"absolute local path in {name} of {manifest.module} generation "
+                f"{manifest.generation_id}; re-export the generation before packing.{hint}"
+            )
+
+
 def _json_bytes(manifest: BundleManifest) -> bytes:
     return (json.dumps(manifest.model_dump(), indent=2, sort_keys=True) + "\n").encode("utf-8")
 
@@ -267,6 +335,7 @@ def pack_models(
                     raise BundleError(f"no published {module} generation in {model_dir}")
                 directory = model_dir / GENERATIONS_DIR / ids[0]
                 manifest = _describe_generation(directory, module, ids[0])
+                _check_release_paths(directory, manifest)
                 asset = _asset_name(module)
                 metadata = _write_bundle(staging / asset, directory, manifest)
             (staging / Path(asset).with_suffix(".json")).write_bytes(metadata)
