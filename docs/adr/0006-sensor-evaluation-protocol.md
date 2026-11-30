@@ -1,6 +1,7 @@
 # 0006 Detect structural damage in LUMO monitoring data with a time-ordered protocol
 
-Accepted on 2026-11-30, before any candidate was fitted or scored.
+Accepted on 2026-11-30, before the formal candidate search. See [History](#history) for what
+Git records about the order of events.
 
 BauLens had lab tables and images but no sensor time series. The sensor module asks one
 question about a real structure: does a damage index computed from routine 10-minute
@@ -56,7 +57,8 @@ Every detector learns only from healthy blocks.
   L2 penalty 1e-3, early stopping on a random 10% of the fit blocks, fixed seed).
 
 The decision statistic is the causal rolling median of the block score over the last `W`
-usable blocks, `W` ∈ {1, 6, 36} (10 minutes, 1 hour, 6 hours). It uses only the current and
+usable blocks, `W` ∈ {1, 6, 36} (nominally 10 minutes, 1 hour, 6 hours; the window counts
+blocks, so it reaches further back across dropped blocks and data gaps). It uses only the current and
 earlier blocks, so no future observation enters a decision. An alarm is raised when the
 statistic exceeds a threshold. The threshold is the 99th percentile of the statistic on
 healthy calibration blocks, a nominal 1% false-alarm rate per block. Damage labels are never
@@ -70,7 +72,7 @@ used to set a threshold.
 | Selection validation | 2020-10-13 to 2021-03-01 | threshold on its healthy blocks, detection on its two damage episodes |
 | Final fit | 2020-08-01 to 2021-01-01, healthy only | refitting the selected configuration |
 | Threshold calibration | 2021-01-01 to 2021-03-01, healthy only | the frozen threshold |
-| Test | 2021-03-01 to 2021-08-01 | scored once |
+| Test | 2021-03-01 to 2021-08-01 | scored once in the reported frozen run |
 
 Selection fit ends at the first damage block, so every validation block is later than every
 block its model was fitted on. Validation covers both autumn damage episodes and a winter
@@ -131,3 +133,24 @@ trade-off, evaluation also reports test false-alarm and detection rates for the 
 at 5% and 10% budgets. Their thresholds are the 95th and 90th percentiles on the same
 January–February calibration blocks. These operating points are descriptive. They change
 neither the winner nor the 1% decision rule.
+
+## History
+
+Clarified after review on 2026-11-30. No frozen choice changed.
+
+- The initial version of this ADR (commit `aafd8f5` in PR #28) was committed before the
+  formal search over the 18 candidates. It already contained the feasibility check above, a
+  Mahalanobis score on development blocks only. "Before any candidate was fitted or scored"
+  overstated this; "before the formal candidate search" is what Git supports.
+- The addendum came with commit `06bfc75`, after selection. Git does not record when the test
+  period was first scored offline, so the claim "before any test scoring" in the addendum
+  title rests on the working log, not on Git. "Scored once" means once in the reported frozen
+  run.
+- From the review fixes on, the boundary is enforced in code. `test_start` must start a month.
+  Training opens only the monthly files before it, never reads, hashes or counts a later file,
+  and stores the development file digests in its metadata (`development_freeze`). Evaluation
+  checks those digests and is the only step that loads test data.
+- Analyses added after the frozen run are labelled exploratory where they appear: the paired
+  AUROC difference against the reference, the window-span and onset counts, the extreme-score
+  channel concentration and the qualifications of the interleaved-threshold comparison. They
+  change no choice.

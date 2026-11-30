@@ -104,21 +104,25 @@ examples of accepted and rejected drafts, and how to reproduce the evaluation.
 
 ### Sensor
 
-On the [LUMO](https://doi.org/10.25835/0027803) steel lattice tower, a damage index from
-excitation-normalised accelerometer variances was selected on autumn and winter 2020 data. Its
-threshold for 1 % false alarms came from January and February 2021 healthy blocks, and it was
-scored once on March to July 2021 (four damage episodes). The winner, linear EOV compensation
-plus Mahalanobis distance over a 6-hour rolling median, raised alarms on **4.3 %** of healthy
-test blocks [2.5 %, 6.3 %] and detected **6.5 %** of damaged blocks on average [4.2 %, 9.1 %].
-Test AUROC was 0.723 [0.675, 0.770], against 0.691 [0.642, 0.740] for the plain Mahalanobis
-reference. Intervals are 95 % bootstrap intervals over (day, state) units.
+On the March to July 2021 test period, a threshold calibrated for 1 % false alarms flagged
+**433 of 10,056 healthy blocks** (4.3 %, 95 % interval [2.5 %, 6.3 %]), and **one of the four
+damage episodes never raised an alarm**. On average 6.5 % [4.2 %, 9.1 %] of the damaged blocks
+in an episode raised one. The data come from one structure, the
+[LUMO](https://doi.org/10.25835/0027803) steel lattice tower. The damage index is a Mahalanobis
+distance on excitation-normalised accelerometer variances after a linear temperature and
+excitation correction, using a rolling median over the last 36 usable 10-minute blocks. Selection
+used autumn and winter 2020 data, the threshold came from January and February 2021, and
+intervals resample (day, state) units.
 
-As an alarm this does not work. Damage shifts the index, but rare healthy blocks shift it
-further, and the EOV-compensated winner is not shown to beat the plain baseline. The learned
-MLP variant did worst in selection (best validation AUROC 0.57). Most extreme test scores
-come from a single accelerometer, which suggests a sensor fault. The
-[sensor results](docs/results/sensor.md) give the frozen protocol, all 18 candidates, other
-false-alarm budgets and a random-split comparison.
+As a ranking the index does better than chance: test AUROC was 0.723 [0.675, 0.770]. In an
+exploratory paired comparison it ranked damaged blocks slightly better than the plain
+Mahalanobis reference (AUROC difference +0.033 [+0.017, +0.048], conditional on the four
+episodes), while detecting 0.4 percentage points fewer damaged blocks on average. As an alarm
+neither works. The learned MLP variant did worst in selection (best validation AUROC 0.57). The
+[sensor results](docs/results/sensor.md) give the [candidate table](docs/results/sensor.md#selection-on-validation),
+other false-alarm budgets, and an
+[extreme-score diagnostic](docs/results/sensor.md#limitations) that points to one
+accelerometer as a lead to check, not a demonstrated fault.
 
 ## Limitations
 
