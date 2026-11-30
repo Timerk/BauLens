@@ -16,6 +16,7 @@ from baulens.artifacts import read_generation, write_json_atomic
 from baulens.config import SensorConfig
 from baulens.paths import project_path
 from baulens.sensor.detectors import Candidate
+from baulens.sensor.features import HEALTHY, feature_names
 from baulens.sensor.figures import plot_temperature_dependence, plot_test_states, plot_timeline
 from baulens.sensor.protocol import (
     DetectionSummary,
@@ -23,7 +24,7 @@ from baulens.sensor.protocol import (
     decision_statistic,
     summarize,
 )
-from baulens.sensor.reporting import TestOutcome, render_results
+from baulens.sensor.reporting import ExtremeBlocks, TestOutcome, render_results
 from baulens.sensor.training import (
     FIT_FILES,
     METADATA_FILE,
@@ -37,6 +38,7 @@ from baulens.sensor.training import (
 from baulens.strength.artifacts import atomic_file
 
 THRESHOLD_TOLERANCE = 1e-9
+EXTREME_FACTOR = 10.0
 
 
 @dataclass(frozen=True)
@@ -90,6 +92,15 @@ def _evaluate(config: SensorConfig, root: Path) -> SensorEvaluation:
         )
         outcomes.append(TestOutcome(role, candidate, summary, intervals))
 
+    extremes = extreme_blocks(
+        test,
+        scores["winner_score"].to_numpy()[test_mask],
+        artifact.threshold,
+        artifact.detector.standardized_residuals(
+            stream.features[artifact.winner.features][test_mask], stream.covariates[test_mask]
+        ),
+        feature_names(artifact.winner.features),
+    )
     winner_test = statistics[artifact.winner.label][0][test_mask]
     operating = [
         (target, summarize(test, winner_test, limit))
@@ -131,6 +142,7 @@ def _evaluate(config: SensorConfig, root: Path) -> SensorEvaluation:
                 {"false_alarm_target": target, "summary": asdict(summary)}
                 for target, summary in operating
             ],
+            "extreme_blocks": asdict(extremes) if extremes is not None else None,
         },
     )
     with atomic_file(root / "test_predictions.csv") as staged:
@@ -143,7 +155,14 @@ def _evaluate(config: SensorConfig, root: Path) -> SensorEvaluation:
     with atomic_file(results_path) as staged:
         staged.write_text(
             render_results(
-                outcomes, operating, metadata, selection, config, results_path, figure_dir
+                outcomes,
+                operating,
+                extremes,
+                metadata,
+                selection,
+                config,
+                results_path,
+                figure_dir,
             ),
             encoding="utf-8",
         )
@@ -169,6 +188,32 @@ def _stream_scores(stream: Stream, artifact: FittedSensor, cache: Path) -> pd.Da
     with atomic_file(cache) as staged:
         scores.to_csv(staged)
     return scores
+
+
+def extreme_blocks(
+    test: pd.DataFrame,
+    block_scores: np.ndarray,
+    threshold: float,
+    residuals: np.ndarray,
+    names: list[str],
+) -> ExtremeBlocks | None:
+    """Describe test blocks whose own score exceeds ``EXTREME_FACTOR`` times the threshold."""
+    extreme = block_scores > EXTREME_FACTOR * threshold
+    if not extreme.any():
+        return None
+    part = test.loc[extreme]
+    healthy = int((part["state"] == HEALTHY).sum())
+    spread = pd.Series(np.median(np.abs(residuals[extreme]), axis=0), index=names)
+    top = spread.sort_values(ascending=False).head(2)
+    months = pd.DatetimeIndex(part.index).to_period("M").value_counts()
+    return ExtremeBlocks(
+        factor=EXTREME_FACTOR,
+        blocks=int(extreme.sum()),
+        healthy=healthy,
+        damaged=int(extreme.sum()) - healthy,
+        months=[f"{month:%B %Y}: {count}" for month, count in months.sort_index().items()],
+        channels=[(str(name), float(value)) for name, value in top.items()],
+    )
 
 
 def _check_threshold(calibration: np.ndarray, threshold: float, config: SensorConfig) -> None:

@@ -67,10 +67,16 @@ class Detector:
         return self
 
     def score(self, features: np.ndarray, covariates: np.ndarray) -> np.ndarray:
-        if self.scaler is None or self.covariance is None:
+        if self.covariance is None:
             raise ValueError("Fit the detector before scoring")
-        scaled = self.scaler.transform(self._residuals(features, covariates))
+        scaled = self.standardized_residuals(features, covariates)
         return np.asarray(self.covariance.mahalanobis(scaled), dtype=float)
+
+    def standardized_residuals(self, features: np.ndarray, covariates: np.ndarray) -> np.ndarray:
+        """Residuals in units of their healthy-fit standard deviation, one column per feature."""
+        if self.scaler is None:
+            raise ValueError("Fit the detector before scoring")
+        return np.asarray(self.scaler.transform(self._residuals(features, covariates)))
 
     def _residuals(self, features: np.ndarray, covariates: np.ndarray) -> np.ndarray:
         if self.regressor is None:

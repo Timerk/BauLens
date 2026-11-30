@@ -30,6 +30,18 @@ class TestOutcome:
     intervals: dict[str, tuple[float, float]]
 
 
+@dataclass(frozen=True)
+class ExtremeBlocks:
+    """Test blocks scoring far above the threshold and the features that drive them."""
+
+    factor: float
+    blocks: int
+    healthy: int
+    damaged: int
+    months: list[str]
+    channels: list[tuple[str, float]]
+
+
 def _pct(value: float | None) -> str:
     return "—" if value is None else f"{value:.1%}"
 
@@ -51,6 +63,79 @@ def _delay(hours: float | None) -> str:
     return f"{hours:.1f} h" if hours < 48 else f"{hours / 24:.1f} d"
 
 
+def _reading(
+    winner: TestOutcome, reference: TestOutcome, rows: list[dict[str, object]], target: float
+) -> list[str]:
+    """Plain-language reading of the frozen numbers; every clause is conditional on them."""
+    test = winner.summary
+    sentences = []
+    if test.false_alarm_rate > 1.5 * target:
+        sentences.append(
+            f"Healthy test blocks crossed the threshold {test.false_alarm_rate / target:.1f} "
+            "times as often as calibrated, so the January-February calibration did not cover "
+            "healthy behaviour in spring and summer."
+        )
+    else:
+        sentences.append("The false-alarm rate stayed close to its budget.")
+    detection = test.mean_detection_rate or 0.0
+    if detection < 0.5:
+        sentences.append(
+            "Most damaged blocks raised no alarm, so at this operating point the detector is not "
+            "usable as a damage alarm."
+        )
+        if test.auroc is not None and test.auroc > 0.6:
+            sentences.append(
+                f"An AUROC of {test.auroc:.2f} shows that damage does shift the index, but by "
+                "less than ordinary healthy variation."
+            )
+    else:
+        sentences.append("The detector flagged most damaged blocks.")
+    if winner.candidate != reference.candidate and test.auroc is not None:
+        ours, theirs = winner.intervals.get("auroc"), reference.intervals.get("auroc")
+        if ours and theirs and ours[0] <= theirs[1]:
+            sentences.append(
+                f"The plain Mahalanobis reference reached an AUROC of "
+                f"{_num(reference.summary.auroc)}. The intervals overlap, so the test does not "
+                "show that the EOV compensation helps."
+            )
+    best: dict[str, float] = {}
+    for row in rows:
+        detector = str(row["candidate"]["detector"])  # type: ignore[index]
+        auroc = row["auroc"]
+        if isinstance(auroc, float):
+            best[detector] = max(best.get(detector, float("-inf")), auroc)
+    if "mlp_eov" in best and len(best) > 1:
+        others = {key: value for key, value in best.items() if key != "mlp_eov"}
+        if best["mlp_eov"] < min(others.values()):
+            sentences.append(
+                f"The learned MLP EOV detector did worst in selection (best validation AUROC "
+                f"{best['mlp_eov']:.2f}, against {max(others.values()):.2f}). It was fitted on "
+                "blocks from August to mid-October only and likely extrapolated poorly to colder "
+                "validation weather."
+            )
+    return sentences
+
+
+def _extreme_bullet(extremes: ExtremeBlocks | None) -> list[str]:
+    if extremes is None:
+        return []
+    (first, first_value), *rest = extremes.channels
+    runner_up = f", next `{rest[0][0]}` {rest[0][1]:.1f}" if rest else ""
+    single = not rest or first_value > 2 * rest[0][1]
+    return [
+        f"- **Extreme scores.** {extremes.blocks} test blocks scored above "
+        f"{extremes.factor:.0f} times the threshold ({extremes.healthy} healthy, "
+        f"{extremes.damaged} damaged; {', '.join(extremes.months)}). Their largest "
+        f"standardised deviation is in `{first}` (median |z| {first_value:.1f}{runner_up})."
+        + (
+            " One sensor dominating, rather than a pattern over height, suggests a sensor or "
+            "mounting fault, so alarms in those weeks are not evidence of bracing damage."
+            if single
+            else ""
+        )
+    ]
+
+
 def _link(target: Path, results_path: Path) -> str:
     return Path(os.path.relpath(target, results_path.parent)).as_posix()
 
@@ -58,6 +143,7 @@ def _link(target: Path, results_path: Path) -> str:
 def render_results(
     outcomes: list[TestOutcome],
     operating: list[tuple[float, DetectionSummary]],
+    extremes: ExtremeBlocks | None,
     metadata: dict[str, object],
     selection: dict[str, object],
     config: SensorConfig,
@@ -94,6 +180,8 @@ def render_results(
         f"of the blocks in the {len(test.episodes)} test damage episodes ({per_episode}). "
         f"Test AUROC (healthy against damaged blocks) was "
         f"**{_num(test.auroc)}**{_ci(winner.intervals, 'auroc', percent=False)}.",
+        "",
+        " ".join(_reading(winner, reference, rows, target)),
         "",
         "## Data and protocol",
         "",
@@ -161,6 +249,7 @@ def render_results(
         "- **Wind and air temperature are unmeasured covariates here** (the meteorological "
         "data require a password); only base temperature and the vibration level itself are "
         "used.",
+        *_extreme_bullet(extremes),
         "",
         "## Selection on validation",
         "",
@@ -285,6 +374,16 @@ def render_results(
         "## Figures",
         "",
         f"![Damage index over the year]({figures['timeline.png']})",
+        "",
+        "Shaded episodes: "
+        + "; ".join(
+            f"D{number} {name}"
+            for number, name in enumerate(
+                [*map(str, validation_episodes), *(e.name for e in test.episodes)],  # type: ignore[call-overload]
+                start=1,
+            )
+        )
+        + ".",
         "",
         f"![Test statistic by state]({figures['test_states.png']})",
         "",

@@ -75,6 +75,51 @@ convolutional neural network. *2016 IEEE International Conference on Image Proce
 }
 ```
 
+## LUMO – Leibniz University Test Structure for Monitoring
+
+- Source and dataset identifier are the [LUH Research Data Repository record](https://data.uni-hannover.de/dataset/lumo)
+  and [DOI 10.25835/0027803](https://doi.org/10.25835/0027803).
+- Licence is [Creative Commons Attribution 3.0](https://creativecommons.org/licenses/by/3.0/)
+  as stated on the repository record (verified on 2026-11-30).
+- BauLens downloads the 12 monthly structural metafiles `SHMTS_<yyyymm>_meta_struct.mat`
+  (August 2020 to July 2021, about 60 MB) for damage detection, without an account, and
+  keeps them local. It does not use the raw 10-minute signals or the password-protected
+  meteorological data. Tests use synthetic files from `baulens.data.synthetic_lumo`, which
+  contain no LUMO measurements.
+
+Wernitz, S., Hofmeister, B., Jonscher, C., Grießmann, T., & Rolfes, R. (2021). *LUMO –
+Leibniz University Test Structure for Monitoring* [Dataset]. LUIS, Leibniz University
+Hannover. [10.25835/0027803](https://doi.org/10.25835/0027803).
+
+The dataset documentation refers to the following paper for a general description.
+
+Wernitz, S., Hofmeister, B., Jonscher, C., Grießmann, T., & Rolfes, R. (2022). A new
+open-database benchmark structure for vibration-based Structural Health Monitoring.
+*Structural Control and Health Monitoring*, 29(11), e3077.
+[10.1002/stc.3077](https://doi.org/10.1002/stc.3077).
+
+```bibtex
+@misc{wernitz2021lumo,
+  author = {Wernitz, Stefan and Hofmeister, Benedikt and Jonscher, Clemens and Grießmann, Tanja and Rolfes, Raimund},
+  title = {{LUMO} -- Leibniz University Test Structure for Monitoring},
+  year = {2021},
+  publisher = {LUIS, Leibniz University Hannover},
+  doi = {10.25835/0027803},
+  url = {https://doi.org/10.25835/0027803}
+}
+
+@article{wernitz2022benchmark,
+  author = {Wernitz, Stefan and Hofmeister, Benedikt and Jonscher, Clemens and Grießmann, Tanja and Rolfes, Raimund},
+  title = {A New Open-Database Benchmark Structure for Vibration-Based Structural Health Monitoring},
+  journal = {Structural Control and Health Monitoring},
+  year = {2022},
+  volume = {29},
+  number = {11},
+  pages = {e3077},
+  doi = {10.1002/stc.3077}
+}
+```
+
 ## SDNET2018
 
 Optional dataset for future external evaluation. BauLens currently uses the Mendeley images

@@ -90,7 +90,7 @@ def plot_timeline(
     for axis in (top, bottom):
         _style(axis)
     top.set_title(
-        "Damage index over the monitoring year (shaded: damage episodes D1-D6)", loc="left"
+        "Damage index over the monitoring year (shaded: damage episodes D1-D6)", loc="left", pad=18
     )
     _save(figure, path)
 

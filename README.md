@@ -19,6 +19,9 @@ Berichtsmodul erstellt deutschsprachige Prüfberichtsentwürfe und übernimmt Za
 Befunde direkt aus den Eingabedaten. Auf den jeweiligen Testdaten lag der mittlere absolute
 Fehler der Festigkeitsprognose bei **3,83 MPa**, der F1-Wert der Rissklassifikation bei
 **0,9990**. Der F1-Wert stammt aus einem öffentlichen Bilddatensatz mit ähnlichen Aufnahmebedingungen.
+Ein Sensormodul sucht in einem Jahr Monitoringdaten eines Stahlgittermasts nach Schäden. Als
+Alarm taugt es nicht: Auf den Testdaten erkannte es 6,5 % der Schadensblöcke bei 4,3 %
+Fehlalarmen.
 Eine unabhängige Validierung mit Messdaten aus anderen Laboren oder mit Aufnahmen von Baustellen
 steht noch aus. Die Anleitung zum Start der Demo steht unter [How to run](#how-to-run).
 
@@ -30,7 +33,8 @@ BauLens is a portfolio project for construction-material inspection on public da
 pipelines train and evaluate the strength and crack models separately. Strength serves a
 histogram gradient boosting model with split-conformal intervals and SHAP attributions. Cracks
 uses a fine-tuned ResNet18, serves predictions with ONNX Runtime and produces Grad-CAM overlays.
-The report module builds an inspection draft from either or both predictions.
+The report module builds an inspection draft from either or both predictions. The sensor module
+detects damage in structural monitoring time series and runs from the CLI only.
 
 Shared Pydantic contracts connect the modules to FastAPI. The service loads the published model
 generations on startup and verifies their files against SHA-256 manifests. If a model is missing
@@ -99,6 +103,24 @@ With 28 synthetic cases, even zero detections are compatible with a true rate of
 cases and was removed. The [report results](docs/results/report.md) document the checker,
 examples of accepted and rejected drafts, and how to reproduce the evaluation.
 
+### Sensor
+
+On the [LUMO](https://doi.org/10.25835/0027803) steel lattice tower, a damage index from
+excitation-normalised accelerometer variances was selected on autumn and winter 2020 data. Its
+threshold for 1 % false alarms came from January and February 2021 healthy blocks, and it was
+scored once on March to July 2021 (four damage episodes). The winner, linear EOV compensation
+plus Mahalanobis distance over a 6-hour rolling median, raised alarms on **4.3 %** of healthy
+test blocks [2.5 %, 6.3 %] and detected **6.5 %** of damaged blocks on average [4.2 %, 9.1 %].
+Test AUROC was 0.723 [0.675, 0.770], against 0.691 [0.642, 0.740] for the plain Mahalanobis
+reference. Intervals are 95 % bootstrap intervals over (day, state) units.
+
+As an alarm this does not work. Damage shifts the index, but rare healthy blocks shift it
+further, and the EOV-compensated winner is not shown to beat the plain baseline. The learned
+MLP variant did worst in selection (best validation AUROC 0.57). Most extreme test scores
+come from a single accelerometer, which suggests a sensor fault. The
+[sensor results](docs/results/sensor.md) give the frozen protocol, all 18 candidates, other
+false-alarm budgets and a random-split comparison.
+
 ## Limitations
 
 - **Benchmark data.** The strength workbook lacks lab, batch, cement type and curing
@@ -116,6 +138,9 @@ examples of accepted and rejected drafts, and how to reproduce the evaluation.
   German lexicon because they used synonyms outside it. Passing the check gives no assurance that the prose is true or its recommendations
   are suitable. The free-text baseline has known false negatives and is unavailable through
   the API. The local-model evaluation used synthetic cases on a laptop CPU.
+- **Monitoring data.** The sensor module sees one tower, one year and 10-minute statistics, not
+  raw signals or weather data. Its few damage episodes are contiguous, so its intervals are
+  optimistic.
 
 Use the outputs as decision support alongside standard specimen tests, visual inspection and
 review by a qualified engineer. The dashboard and every report carry this limitation.
@@ -159,11 +184,13 @@ repository root, except for the dashboard command, which runs from `apps/dashboa
 | `make data` | `baulens data download all` |
 | `make strength` | `baulens strength train`, `baulens strength evaluate` |
 | `make cracks` | `baulens cracks train`, `baulens cracks evaluate`, `baulens cracks export`, `baulens cracks benchmark` |
+| `make sensor` | `baulens sensor train`, `baulens sensor evaluate` (about 2 min on a laptop CPU) |
 | `make report` | `baulens report compare` (runs live by default and requires Ollama) |
 | `make api` | `baulens api serve` |
 | `make dashboard` | `streamlit run app.py` (from `apps/dashboard`) |
 
-The downloader checks both archives against [`configs/datasets.yaml`](configs/datasets.yaml).
+The downloader checks the archives and the 12 LUMO metafiles (60 MB) against
+[`configs/datasets.yaml`](configs/datasets.yaml).
 For the crack archive it uses `bsdtar` (available via `libarchive-tools` on Debian and Ubuntu)
 or the Windows system `tar.exe`.
 
@@ -232,6 +259,7 @@ milestone pull requests document review rounds and follow-up changes, for exampl
 | --- | --- |
 | Tabular ML on lab measurements | Grouped validation, the leakage comparison and uncertainty estimates in [strength results](docs/results/strength.md) |
 | Computer vision with transfer learning | Duplicate-aware splits, robustness tests and CPU inference in [crack results](docs/results/cracks.md) |
+| Sensor time series | Time-ordered selection, causal decision rule and a negative result in [sensor results](docs/results/sensor.md) |
 | Local LLM evaluation and guardrails | Structured Ollama outputs, corrective retries and replay in [report results](docs/results/report.md) |
 | Deployment and reproducibility | Verified model artefacts, typed API and the Compose demo in [architecture](docs/architecture.md) |
 
@@ -239,7 +267,8 @@ milestone pull requests document review rounds and follow-up changes, for exampl
 
 BauLens uses the [UCI Concrete Compressive Strength](https://doi.org/10.24432/C5PK67) workbook
 and [Concrete Crack Images for Classification](https://doi.org/10.17632/5y9wdsg2zt.2), both under
-CC BY 4.0. [DATA_LICENSES.md](DATA_LICENSES.md) and [NOTICE](NOTICE) credit the sources, the
+CC BY 4.0, and the monthly metafiles of the [LUMO monitoring dataset](https://doi.org/10.25835/0027803)
+under CC BY 3.0. [DATA_LICENSES.md](DATA_LICENSES.md) and [NOTICE](NOTICE) credit the sources, the
 redistributed test fixture and the dashboard example images. The full datasets are downloaded
 separately. The code is under the [MIT licence](LICENSE).
 
