@@ -200,7 +200,7 @@ def test_offline_local_pack_and_released_asset_use_their_own_checksums(
     manifest = out / "models.yaml"
     valid = sha256(archive.read_bytes()).hexdigest()
     manifest.write_text(
-        manifest.read_text(encoding="utf-8").replace(valid, "0" * 64), encoding="utf-8"
+        manifest.read_text(encoding="utf-8").replace(valid, "b" * 64), encoding="utf-8"
     )
     fetch = partial(
         fetch_models,
