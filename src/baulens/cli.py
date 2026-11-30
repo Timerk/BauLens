@@ -17,6 +17,7 @@ from baulens.config import (
     CracksConfig,
     GenerationMode,
     ReportConfig,
+    SensorConfig,
     Settings,
     StrengthConfig,
     load_config,
@@ -39,11 +40,15 @@ app = typer.Typer(help="Run the BauLens inspection pipelines.", no_args_is_help=
 data_app = typer.Typer(help="Fetch verified copies of the public datasets.", no_args_is_help=True)
 strength_app = typer.Typer(help="Predict concrete compressive strength.", no_args_is_help=True)
 cracks_app = typer.Typer(help="Classify cracks in concrete images.", no_args_is_help=True)
+sensor_app = typer.Typer(
+    help="Detect structural damage in monitoring time series.", no_args_is_help=True
+)
 report_app = typer.Typer(help="Draft German inspection reports.", no_args_is_help=True)
 api_app = typer.Typer(help="Serve the HTTP API.", no_args_is_help=True)
 app.add_typer(data_app, name="data")
 app.add_typer(strength_app, name="strength")
 app.add_typer(cracks_app, name="cracks")
+app.add_typer(sensor_app, name="sensor")
 app.add_typer(models_app, name="models")
 app.add_typer(report_app, name="report")
 app.add_typer(api_app, name="api")
@@ -52,6 +57,7 @@ app.add_typer(api_app, name="api")
 class DatasetSelection(StrEnum):
     CONCRETE = "concrete"
     CRACKS = "cracks"
+    LUMO = "lumo"
     ALL = "all"
 
 
@@ -66,8 +72,10 @@ def data_download(
             names = ("concrete",)
         case DatasetSelection.CRACKS:
             names = ("cracks",)
+        case DatasetSelection.LUMO:
+            names = ("lumo",)
         case DatasetSelection.ALL:
-            names = ("concrete", "cracks")
+            names = ("concrete", "cracks", "lumo")
     console = Console()
     for name in names:
         try:
@@ -232,6 +240,49 @@ def cracks_benchmark(config: CracksConfigOption = DEFAULT_CRACKS_CONFIG) -> None
         typer.echo(f"Benchmark refused: {error}", err=True)
         raise typer.Exit(code=1) from error
     _echo_json(asdict(result))
+
+
+SensorConfigOption = Annotated[
+    Path, typer.Option("--config", help="YAML settings validated by SensorConfig.")
+]
+DEFAULT_SENSOR_CONFIG = Path("configs/sensor.yaml")
+
+
+@sensor_app.command("train")
+def sensor_train(config: SensorConfigOption = DEFAULT_SENSOR_CONFIG) -> None:
+    """Select a damage detector on validation data, refit it and freeze its threshold."""
+    from baulens.sensor import train
+
+    try:
+        result = train(load_config(config, SensorConfig))
+    except (OSError, ValueError) as error:
+        typer.echo(f"Sensor training error: {error}", err=True)
+        raise typer.Exit(code=1) from error
+    typer.echo(
+        f"{result.winner.label} ({result.model_version}), "
+        f"validation detection rate {result.validation_detection_rate:.1%}"
+    )
+    typer.echo(f"Model saved to {result.model_dir}")
+
+
+@sensor_app.command("evaluate")
+def sensor_evaluate(config: SensorConfigOption = DEFAULT_SENSOR_CONFIG) -> None:
+    """Score the frozen detector once on the test period and write the results page."""
+    from baulens.artifacts import ArtifactError
+    from baulens.sensor import evaluate
+
+    try:
+        result = evaluate(load_config(config, SensorConfig))
+    except (OSError, ValueError, ArtifactError) as error:
+        typer.echo(f"Sensor evaluation error: {error}", err=True)
+        raise typer.Exit(code=1) from error
+    summary = result.test
+    detection = summary.mean_detection_rate or 0.0
+    typer.echo(
+        f"{result.winner.label} ({result.model_version}): test false-alarm rate "
+        f"{summary.false_alarm_rate:.1%}, mean detection rate {detection:.1%}"
+    )
+    typer.echo(f"Results saved to {result.results_path}")
 
 
 class NarrativeOption(StrEnum):

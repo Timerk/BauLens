@@ -1,5 +1,6 @@
 """Typed configuration for pipeline runs."""
 
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, Self
 
@@ -90,6 +91,69 @@ class CracksConfig(PipelineConfig):
         if self.val_fraction + self.test_fraction >= 0.8:
             raise ValueError("val_fraction + test_fraction must leave at least 20 % for training")
         return self
+
+
+class SensorPeriods(BaseModel):
+    """Time-ordered partition boundaries (UTC block end times, start inclusive).
+
+    Selection fits on healthy blocks in ``[start, selection_fit_end)`` and validates on
+    ``[selection_fit_end, test_start)``. The final fit uses healthy blocks in
+    ``[start, threshold_start)``, its threshold healthy blocks in
+    ``[threshold_start, test_start)``, and the test is ``[test_start, end)``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    start: datetime
+    selection_fit_end: datetime
+    threshold_start: datetime
+    test_start: datetime
+    end: datetime
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Self:
+        if not (
+            self.start < self.selection_fit_end < self.test_start
+            and self.start < self.threshold_start < self.test_start < self.end
+        ):
+            raise ValueError("periods must satisfy start < fits < threshold < test start < end")
+        return self
+
+
+SensorDetector = Literal["mahalanobis", "linear_eov", "mlp_eov"]
+SensorFeatures = Literal["accel", "accel_strain"]
+
+
+def _all_detectors() -> list[SensorDetector]:
+    return ["mahalanobis", "linear_eov", "mlp_eov"]
+
+
+def _all_feature_sets() -> list[SensorFeatures]:
+    return ["accel", "accel_strain"]
+
+
+class SensorConfig(PipelineConfig):
+    """Damage detection on LUMO 10-minute monitoring statistics (ADR 0006)."""
+
+    data_dir: Path
+    periods: SensorPeriods
+    detectors: list[SensorDetector] = Field(default_factory=_all_detectors, min_length=1)
+    feature_sets: list[SensorFeatures] = Field(default_factory=_all_feature_sets, min_length=1)
+    windows: list[PositiveInt] = Field(default_factory=lambda: [1, 6, 36], min_length=1)
+    false_alarm_target: float = Field(default=0.01, gt=0, lt=0.5)
+    descriptive_false_alarm_targets: list[float] = Field(
+        default_factory=lambda: [0.05, 0.1],
+        description="Extra budgets reported for the winner on test; they change no choice",
+    )
+    selection_tie_tolerance: float = Field(default=0.005, ge=0)
+    mlp_hidden: list[PositiveInt] = Field(default_factory=lambda: [32, 32], min_length=1)
+    mlp_alpha: float = Field(default=1e-3, ge=0)
+    mlp_max_iter: PositiveInt = 300
+    leakage_fit_fraction: float = Field(default=0.8, gt=0, lt=1)
+    bootstrap_resamples: PositiveInt = 2000
+    threads: PositiveInt = 2
+    results_path: Path = Path("docs/results/sensor.md")
+    figures_dir: Path = Path("docs/figures/sensor")
 
 
 GenerationMode = Literal["free", "narrative"]

@@ -8,6 +8,7 @@ requires-python = ">=3.12,<3.14"
 dependencies = [
     "fastapi>=0.115",
     "filelock>=3.16",
+    "h5py>=3.12",
     "httpx>=0.28",
     "lightgbm>=4.6",
     "matplotlib>=3.9",

@@ -20,11 +20,11 @@ def test_cli_help_lists_pipeline_groups() -> None:
 def test_data_download_help_lists_dataset_options() -> None:
     result = runner.invoke(app, ["data", "download", "--help"])
     assert result.exit_code == 0
-    for choice in ("concrete", "cracks", "all"):
+    for choice in ("concrete", "cracks", "lumo", "all"):
         assert choice in result.stdout
 
 
-def test_data_download_all_dispatches_both_datasets(
+def test_data_download_all_dispatches_every_dataset(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     calls: list[DatasetName] = []
@@ -37,7 +37,7 @@ def test_data_download_all_dispatches_both_datasets(
     result = runner.invoke(app, ["data", "download", "all"])
 
     assert result.exit_code == 0
-    assert calls == ["concrete", "cracks"]
+    assert calls == ["concrete", "cracks", "lumo"]
     assert "concrete: ready" in result.stdout
     assert "cracks: ready" in result.stdout
 

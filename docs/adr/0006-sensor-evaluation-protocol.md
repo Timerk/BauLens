@@ -121,3 +121,13 @@ blocks, next to the chronological 1%.
 
 Test results never feed back into features, detectors, windows or thresholds. A change
 informed by them needs new monitoring data for another independent claim.
+
+## Addendum, 2026-11-30, after selection and before any test scoring
+
+At the 1% budget, the best candidate detected 1.7% of the validation damage blocks on
+average (3.4% in its better episode), although validation AUROC reached 0.90. Damage raises the typical damage index two- to
+threefold, but rare healthy blocks in December to February exceed that level. To show this
+trade-off, evaluation also reports test false-alarm and detection rates for the frozen winner
+at 5% and 10% budgets. Their thresholds are the 95th and 90th percentiles on the same
+January–February calibration blocks. These operating points are descriptive. They change
+neither the winner nor the 1% decision rule.

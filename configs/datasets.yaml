@@ -12,3 +12,20 @@ cracks:
   jpeg_counts:
     Positive: 20000
     Negative: 20000
+# LUMO monthly structural metafiles (10-minute statistics and state labels), CC BY 3.0.
+# The raw 10-minute signals (about 265 GB per month) are not used.
+lumo:
+  base_url: https://data.uni-hannover.de/vault/isd/wernitz/lumo/structural_data
+  files:
+    2020/SHMTS_202008_meta_struct.mat: 821554533b081577db23e853eb00433451a57d8165015469f6c993716cdb4cd6
+    2020/SHMTS_202009_meta_struct.mat: 32a3f5389476a952c663d1d6d1573b1cbb66899e03b2fce1155e1b5c90dadffa
+    2020/SHMTS_202010_meta_struct.mat: 0f6197f9520166f58919ff90f11c984aac9e1f452eb4fda089f87ab0c504f874
+    2020/SHMTS_202011_meta_struct.mat: 3693262ecbcdeba71b466240c10fa31366ff948a84e57213d5f0b9a371731f84
+    2020/SHMTS_202012_meta_struct.mat: f416a6126cd8a1bc45b5096fcf447ebd076850bbd5ceb92a7940359dbef2ed66
+    2021/SHMTS_202101_meta_struct.mat: 9694a256639bb8528013c109bbc57f253e8ee285637b30eafe4ffcda7f0af92a
+    2021/SHMTS_202102_meta_struct.mat: e2b18b1553285e49caf146c058d48ed1194934851891bc5d6e09e8c7a12531df
+    2021/SHMTS_202103_meta_struct.mat: 132d5070c918ef10246989c88488023283a29190749784f4fbf54b6eeaa48fe2
+    2021/SHMTS_202104_meta_struct.mat: 7f4ab1015cebe7b39c90b8e1e15a4ed0652ddf06ce1c4fd1b41baf7e228946fa
+    2021/SHMTS_202105_meta_struct.mat: 2e7123e4a143819711f8d4b5ce52fb6117a123c43f7b15195de36bc2252c6167
+    2021/SHMTS_202106_meta_struct.mat: 4e0d0be5ff310839ded3dcf2f7175e017e8345a3c167e98f33fa52c67432b15a
+    2021/SHMTS_202107_meta_struct.mat: f32ad75972470924e2bf23253d12ae84bdd5bf23ec28be6d2c28f17e8ef2c52e

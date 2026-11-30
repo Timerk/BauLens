@@ -1,0 +1,16 @@
+# Damage detection on LUMO monitoring statistics. Protocol: docs/adr/0006-sensor-evaluation-protocol.md
+seed: 42
+data_dir: data/raw/lumo
+artifacts_dir: artifacts/sensor
+periods:
+  start: 2020-08-01T00:00:00
+  selection_fit_end: 2020-10-13T00:00:00
+  threshold_start: 2021-01-01T00:00:00
+  test_start: 2021-03-01T00:00:00
+  end: 2021-08-01T00:00:00
+detectors: [mahalanobis, linear_eov, mlp_eov]
+feature_sets: [accel, accel_strain]
+windows: [1, 6, 36]
+false_alarm_target: 0.01
+bootstrap_resamples: 2000
+threads: 2
