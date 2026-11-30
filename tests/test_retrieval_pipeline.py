@@ -264,3 +264,28 @@ def test_dense_search_without_a_model_needs_a_record(tmp_path: Path) -> None:
     )
     with pytest.raises(RankingReplayMissError, match="q01"):
         search.search("q01", "Frage?", 5, record=False)
+
+
+def test_committed_recordings_cover_every_question_and_model() -> None:
+    from baulens.report.replay import load_records, replay_path
+    from baulens.retrieval.answer_eval import load_reviews
+    from baulens.retrieval.answering import load_prompt
+
+    config = load_config(Path("configs/retrieval.yaml"), RetrievalConfig)
+    ids = {q.id for q in load_questions(Path(config.questions_path)).questions}
+    frozen = load_prompt(config.prompt_template).prompt_version
+    for model in config.answer_models:
+        records = load_records(replay_path(config.replay_dir / "answers", model))
+        assert {r.case_id for r in records if r.prompt_version == frozen} == ids, model
+    store = RankingStore(config.replay_dir / "dense_rankings.jsonl")
+    for embedding in config.embedding_models:
+        chunking = f"{config.chunking.max_chars}/{config.chunking.min_chars}"
+        recorded = {
+            r.question_id
+            for r in store.records()
+            if r.embedding_model == embedding.name and r.chunking == chunking
+        }
+        assert recorded == ids, embedding.name
+    reviews = load_reviews(config.review_path)
+    assert reviews is not None and len(reviews.reviews) > 0
+    assert {r.model for r in reviews.reviews} <= set(config.answer_models)

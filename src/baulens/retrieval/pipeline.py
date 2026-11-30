@@ -105,6 +105,9 @@ class RankingStore:
     def __len__(self) -> int:
         return len(self._records)
 
+    def records(self) -> list[RankingRecord]:
+        return list(self._records.values())
+
     def get(self, digest: str, model: str, question_id: str, query: str) -> Ranking | None:
         record = self._records.get((digest, model, question_id))
         if record is None or record.query_sha256 != query:
