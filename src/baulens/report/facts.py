@@ -18,9 +18,11 @@ import re
 from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal, localcontext
+from math import log
 from pathlib import PurePath
 from typing import Literal
 
+from baulens.config import DEFAULT_CRACK_NEAR_THRESHOLD_LOGIT_DELTA
 from baulens.schemas import (
     ConcreteMix,
     CrackPrediction,
@@ -80,6 +82,7 @@ FEATURE_TERMS: dict[str, str] = {
     "w_b_ratio": r"w/b|wasserbindemittel|wasser-bindemittel",
 }
 _AGE_FEATURES = {"age", "age_days"}
+_LOGIT_EPSILON = 1e-6
 
 
 @dataclass(frozen=True)
@@ -131,6 +134,7 @@ class FactSheet:
     identifiers: tuple[Identifier, ...]
     dates: tuple[str, ...]
     times: tuple[str, ...]
+    crack_near_threshold: bool
 
     def fact(self, field: str) -> Fact | None:
         return next((fact for fact in self.facts if fact.field == field), None)
@@ -539,7 +543,28 @@ def _identifiers(case: InspectionInput) -> list[Identifier]:
     ]
 
 
-def build_facts(case: InspectionInput) -> FactSheet:
+def _clipped_logit(probability: float) -> float:
+    clipped = min(max(probability, _LOGIT_EPSILON), 1.0 - _LOGIT_EPSILON)
+    return log(clipped / (1.0 - clipped))
+
+
+def is_near_crack_threshold(probability: float, threshold: float, *, delta: float) -> bool:
+    """Flag a score strictly within ``delta`` log-odds of the decision threshold.
+
+    A fixed probability margin is asymmetric near 0 or 1 because one side can run
+    out of probability space. A log-odds margin allows the same multiplicative
+    change in odds on either side. Clip both values for the distance calculation
+    so saturated scores have finite logits. The reported score and decision use
+    the original values.
+    """
+    return abs(_clipped_logit(probability) - _clipped_logit(threshold)) < delta
+
+
+def build_facts(
+    case: InspectionInput,
+    *,
+    crack_near_threshold_logit_delta: float = DEFAULT_CRACK_NEAR_THRESHOLD_LOGIT_DELTA,
+) -> FactSheet:
     """Collect the citable facts, identifiers and dates of one inspection case."""
     facts: list[Fact] = []
     general = [f"Fall-ID: {case.case_id}"]
@@ -556,10 +581,16 @@ def build_facts(case: InspectionInput) -> FactSheet:
         groups.append(group)
     dates: list[str] = []
     times: list[str] = []
+    crack_near_threshold = False
     if case.crack is not None:
         crack_facts, group = _crack_facts(case.crack, case.image)
         facts += crack_facts
         groups.append(group)
+        crack_near_threshold = is_near_crack_threshold(
+            case.crack.crack_probability,
+            case.crack.threshold,
+            delta=crack_near_threshold_logit_delta,
+        )
     if case.image is not None and case.image.captured_at is not None:
         dates.append(render_date(case.image.captured_at))
         times.append(render_time(case.image.captured_at))
@@ -570,4 +601,5 @@ def build_facts(case: InspectionInput) -> FactSheet:
         identifiers=tuple(_identifiers(case)),
         dates=tuple(dates),
         times=tuple(times),
+        crack_near_threshold=crack_near_threshold,
     )

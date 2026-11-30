@@ -94,6 +94,7 @@ class CracksConfig(PipelineConfig):
 
 GenerationMode = Literal["free", "narrative"]
 NarrativeChoice = Literal["template", "llm"]
+DEFAULT_CRACK_NEAR_THRESHOLD_LOGIT_DELTA = 1.0
 
 
 def _both_modes() -> list[GenerationMode]:
@@ -113,6 +114,12 @@ class ReportConfig(PipelineConfig):
         "small local models did not write acceptable narratives in the evaluation",
     )
     generation_mode: GenerationMode = "narrative"
+    crack_near_threshold_logit_delta: float = Field(
+        default=DEFAULT_CRACK_NEAR_THRESHOLD_LOGIT_DELTA,
+        gt=0,
+        allow_inf_nan=False,
+        description="Exclusive distance in log-odds for the crack finding's near-threshold note",
+    )
     compare_modes: list[GenerationMode] = Field(default_factory=_both_modes, min_length=1)
     prompt_template: str = Field(default="report_v2", pattern=r"^[a-z0-9_]+$")
     narrative_prompt_template: str = Field(default="report_narrative_v1", pattern=r"^[a-z0-9_]+$")
