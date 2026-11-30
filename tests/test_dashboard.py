@@ -282,7 +282,8 @@ def test_german_number_format() -> None:
 
 
 def _app() -> AppTest:
-    return AppTest.from_file(str(APP), default_timeout=30)
+    # Generous: the first run imports Streamlit and Altair, which is slow on a loaded machine.
+    return AppTest.from_file(str(APP), default_timeout=120)
 
 
 def test_app_renders_and_predicts_strength(mocked_api: Callable[..., list[httpx.Request]]) -> None:
