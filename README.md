@@ -19,11 +19,10 @@ Berichtsmodul erstellt deutschsprachige Prüfberichtsentwürfe und übernimmt Za
 Befunde direkt aus den Eingabedaten. Auf den jeweiligen Testdaten lag der mittlere absolute
 Fehler der Festigkeitsprognose bei **3,83 MPa**, der F1-Wert der Rissklassifikation bei
 **0,9990**. Der F1-Wert stammt aus einem öffentlichen Bilddatensatz mit ähnlichen Aufnahmebedingungen.
-Ein Sensormodul sucht in einem Jahr Monitoringdaten eines Stahlgittermasts nach Schäden. Als
-Alarm taugt es nicht: Auf den Testdaten erkannte es 6,5 % der Schadensblöcke bei 4,3 %
-Fehlalarmen.
 Eine unabhängige Validierung mit Messdaten aus anderen Laboren oder mit Aufnahmen von Baustellen
-steht noch aus. Die Anleitung zum Start der Demo steht unter [How to run](#how-to-run).
+steht noch aus. Ein Sensormodul sucht in einem Jahr Monitoringdaten eines Stahlgittermasts nach
+Schäden. Als Schadensalarm ist es nicht brauchbar: Auf den Testdaten erkannte es 6,5 % der
+Schadensblöcke bei 4,3 % Fehlalarmen. Die Anleitung zum Start der Demo steht unter [How to run](#how-to-run).
 
 ![Rissanalyse im Dashboard mit Klassifikationsschwelle, Originalbild und Grad-CAM](docs/figures/dashboard/cracks_overview.png)
 
