@@ -16,6 +16,7 @@ st.html(
       .bl-disclaimer {{ border-left: 3px solid {ACCENT}; padding: .55rem .9rem;
         background: #ECEAE4; border-radius: .3rem; font-size: .9rem; color: #3A4043; }}
       .bl-report {{ line-height: 1.6; margin-bottom: .8rem; }}
+      .bl-small {{ font-size: .85rem; color: #6B6F72; line-height: 1.5; }}
       mark.bl-ok {{ background: #DCEBE7; border-bottom: 2px solid {ACCENT}; padding: 0 .1em; }}
       mark.bl-bad {{ background: #F4DCDC; border-bottom: 2px solid {DANGER}; padding: 0 .1em; }}
     </style>

@@ -89,6 +89,9 @@ PREDICTION = {
 }
 
 
+INJECTED = "**fett** [Link](https://example.org) <img src=x onerror=alert(1)>"
+
+
 def report_for(source: str, *, injected: str = "") -> dict[str, Any]:
     """A report envelope as the API returns it for ``source``."""
     experimental = source != "template"
@@ -134,7 +137,7 @@ def report_for(source: str, *, injected: str = "") -> dict[str, Any]:
         "rejected_violations": [],
         "latency_s": 41.0 if experimental else 0.0,
         "fallback_used": False,
-        "note": None,
+        "note": ("Hinweis " + injected) if injected else None,
     }
 
 
@@ -355,7 +358,7 @@ def test_report_is_cleared_when_its_inputs_change(
     _button(app, "Festigkeit prognostizieren").click().run()
     _button(app, "Bericht erstellen").click().run()
     assert not app.exception
-    assert any("Prognose" in m.value for m in app.markdown if "bl-report" in m.value)
+    assert any("Prognose" in h.value for h in app.get("html") if "bl-report" in h.value)
     next(t for t in app.text_input if t.label == "Vorgangsnummer").set_value("PB-2").run()
     assert "Noch kein Bericht erstellt." in [c.value for c in app.caption]
 
@@ -403,3 +406,25 @@ def test_checks_with_foreign_offsets_are_not_drawn() -> None:
         "reason": "x",
     }
     assert "<mark" not in highlighted("Text ohne Zahl", "s", [check])  # type: ignore[list-item]
+
+
+def test_report_text_and_notes_are_rendered_escaped_via_st_html(
+    mocked_api: Callable[..., list[httpx.Request]],
+) -> None:
+    mocked_api(report_ready=True)
+    app = _app().run()
+    _button(app, "Festigkeit prognostizieren").click().run()
+    _button(app, "Bericht erstellen").click().run()
+    # Swap in a report whose model text and note carry Markdown and HTML (same inputs, so
+    # the report stays displayed).
+    app.session_state["report"] = report_for("live", injected=INJECTED)
+    app.run()
+    assert not app.exception
+    rendered = " ".join(h.value for h in app.get("html") if "bl-" in h.value)
+    assert "&lt;img src=x onerror=alert(1)&gt;" in rendered
+    assert "<img" not in rendered
+    assert "**fett** [Link](https://example.org)" in rendered  # literal, not Markdown
+    assert rendered.count("Hinweis **fett**") == 1  # the note, escaped, in st.html
+    # Neither the report text nor the note went through st.markdown or st.caption.
+    markdown = " ".join(m.value for m in app.markdown) + " ".join(c.value for c in app.caption)
+    assert "onerror" not in markdown

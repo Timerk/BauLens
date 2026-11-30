@@ -3,8 +3,11 @@
 The report has two parts, shown separately: the **findings** rendered by code from the input
 (every number), and a short **narrative** (assessment, limitations, recommendation) from the
 template or, experimentally, from a language model. All labels come from fields the API sets
-in code, never from report text. Report text is always rendered as escaped plain text inside
-an HTML block, so neither Markdown nor HTML written by a model can take effect.
+in code, never from report text.
+
+Report text, notes and provenance never pass through Streamlit Markdown: they are
+HTML-escaped and rendered with ``st.html`` (JavaScript disabled, DOMPurify-sanitised), and
+the only markup added is the code-owned ``<mark>`` highlighting of checked numbers.
 """
 
 import html
@@ -50,8 +53,7 @@ def inspection_input(case_id: str) -> dict[str, Any] | None:
 def highlighted(text: str, section: str, checks: list[NumberVerdict]) -> str:
     """Escaped HTML for one section, with checked numbers marked as verified or violating.
 
-    Line breaks become ``<br>`` so the block never contains a blank line: inside an HTML
-    block, Markdown is then not interpreted at all.
+    The result is meant for ``st.html``, which does not interpret Markdown.
     """
     spans = sorted((c for c in checks if c["section"] == section), key=lambda c: c["start"])
     parts: list[str] = []
@@ -178,12 +180,19 @@ def narrative_badge(report: Report) -> str:
     return ":gray-badge[:material/description: Vorlage]"
 
 
+def section_html(section: ReportSection, checks: list[NumberVerdict]) -> str:
+    title = html.escape(section["title"])
+    body = highlighted(section["text"], section["name"], checks)
+    return f'<div class="bl-report"><strong>{title}</strong><br>{body}</div>'
+
+
+def plain_html(text: str, css: str = "bl-small") -> str:
+    """Escaped plain text for ``st.html`` (used for notes, provenance and the disclaimer)."""
+    return f'<div class="{css}">{highlighted(text, "", [])}</div>'
+
+
 def _section_block(section: ReportSection, checks: list[NumberVerdict]) -> None:
-    st.markdown(f"**{html.escape(section['title'])}**")
-    st.markdown(
-        f'<div class="bl-report">{highlighted(section["text"], section["name"], checks)}</div>',
-        unsafe_allow_html=True,
-    )
+    st.html(section_html(section, checks))
 
 
 def _result() -> None:
@@ -221,10 +230,10 @@ def _result() -> None:
     st.markdown(narrative_badge(report))
     for section in narrative:
         _section_block(section, report["checks"])
-    st.caption(report["disclaimer"])
-    st.caption(f"Herkunft: {report['provenance']}")
+    st.html(plain_html(report["disclaimer"]))
+    st.html(plain_html(f"Herkunft: {report['provenance']}"))
     if report["note"]:
-        st.caption(report["note"])
+        st.html(plain_html(report["note"]))
     _checks(report)
     st.download_button(
         "Als Markdown herunterladen",
