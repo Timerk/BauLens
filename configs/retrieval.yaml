@@ -30,7 +30,7 @@ answer_models:
   - qwen2.5:3b
   - llama3.2:3b
 default_answer_model: gemma3:4b
-prompt_template: answer_v1
+prompt_template: answer_v1  # frozen on dev; answer_v2 was tried on dev and not selected
 temperature: 0.0
 max_tokens: 512
 num_ctx: 4096

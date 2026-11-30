@@ -10,6 +10,7 @@ from rich.console import Console
 
 from baulens.config import RetrievalConfig, Settings, load_config
 from baulens.paths import project_path
+from baulens.report.clients import LLMError
 
 if TYPE_CHECKING:
     from baulens.retrieval.corpus import Document
@@ -173,6 +174,9 @@ def retrieval_evaluate(
     except RankingReplayMissError as error:
         typer.echo(f"Replay miss: {error}. Run with --source live first.", err=True)
         raise typer.Exit(code=1) from error
+    except LLMError as error:
+        typer.echo(f"Ollama error: {error}", err=True)
+        raise typer.Exit(code=1) from error
     finally:
         for embedder in embedders:
             embedder.close()
@@ -235,6 +239,9 @@ def _frozen_rankings(
     except RankingReplayMissError as error:
         typer.echo(f"Replay miss: {error}. Run `retrieval evaluate` live first.", err=True)
         raise typer.Exit(code=1) from error
+    except LLMError as error:
+        typer.echo(f"Ollama error: {error}", err=True)
+        raise typer.Exit(code=1) from error
     finally:
         if embedder is not None:
             embedder.close()
@@ -256,6 +263,10 @@ def retrieval_answer(
     update_docs: Annotated[
         bool, typer.Option("--docs/--no-docs", help="Rewrite the answer tables and figure.")
     ] = True,
+    prompt: Annotated[
+        str | None,
+        typer.Option(help="Prompt template other than the frozen one (dev tuning; no docs)."),
+    ] = None,
 ) -> None:
     """Answer the questions from the frozen retriever's chunks and score the checked answers.
 
@@ -274,6 +285,9 @@ def retrieval_answer(
     from baulens.retrieval.docs import write_answer_docs
 
     config = _config(config_path)
+    if prompt is not None and prompt != config.prompt_template:
+        config = config.model_copy(update={"prompt_template": prompt})
+        update_docs = False
     console = Console()
     questions = _questions(config)
     wanted = set(_splits(split))
@@ -313,6 +327,9 @@ def retrieval_answer(
         results = run_answers(
             config, subset, rankings, index.by_id, ReplayClient.from_directory(directory, model)
         )
+        if all(result.status == "replay_miss" for result in results):
+            _say(console, f"{model}: no recorded replies for this prompt and these questions")
+            continue
         all_results[model] = results
         for name in sorted(wanted):
             rows.append(

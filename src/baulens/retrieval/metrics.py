@@ -26,7 +26,8 @@ class Estimate(BaseModel):
     def format(self, digits: int = 2, *, percent: bool = False) -> str:
         if percent:
             return f"{self.value:.0%} [{self.low:.0%}, {self.high:.0%}]"
-        return f"{self.value:.{digits}f} [{self.low:.{digits}f}, {self.high:.{digits}f}]"
+        value, low, high = (round(x, digits) + 0.0 for x in (self.value, self.low, self.high))
+        return f"{value:.{digits}f} [{low:.{digits}f}, {high:.{digits}f}]"  # no "-0.00"
 
 
 def reciprocal_ranks(ranks: Sequence[int | None]) -> np.ndarray:

@@ -205,6 +205,8 @@ def score_answers(
 
 
 def _count(estimate: Estimate, total: int) -> str:
+    if total == 0:
+        return "-"
     return f"{round(estimate.value * total)}/{total} ({estimate.format(percent=True)})"
 
 

@@ -37,7 +37,13 @@ CHUNKS = [
         text="Es sind mindestens neun Prüfpunkte notwendig (DIN EN 12504-2). Die Rohstoffe "
         "werden bei etwa 1.450 °C erhitzt.",
     ),
-    Chunk(id="zement#1", doc_id="zement", title="Zement", section="Einleitung", text="CEM III."),
+    Chunk(
+        id="zement#1",
+        doc_id="zement",
+        title="Zement",
+        section="Einleitung",
+        text="CEM III. Das C³-Projekt nennt DIN EN 4500.",
+    ),
 ]
 BY_ID = {chunk.id: chunk for chunk in CHUNKS}
 
@@ -55,10 +61,11 @@ def reply(answerable: bool, answer: str, sources: Sequence[str]) -> str:
         "Mindestens 9 Prüfpunkte nach DIN EN 12504-2.",
         "Bei etwa 1450 °C (siehe rueckprallhammer#4).",
         "Für C25/30.",
+        "Das Projekt C³ wird gefördert.",
     ],
 )
 def test_supported_answers_pass(answer: str) -> None:
-    check = check_answer(answer, ["beton#3", "rueckprallhammer#4"], BY_ID)
+    check = check_answer(answer, ["beton#3", "rueckprallhammer#4", "zement#1"], BY_ID)
     assert check.passed, describe(check)
 
 
@@ -74,6 +81,7 @@ def test_supported_answers_pass(answer: str) -> None:
         ("Nach DIN EN 206.", ["beton#3"], "unsupported_number"),
         ("Bei -5 °C.", ["beton#3"], "unsupported_number"),
         ("Ein CEM II.", ["zement#1"], "unsupported_number"),
+        ("Nach DIN EN 450.", ["zement#1"], "unsupported_number"),
         ("", ["beton#3"], "empty_answer"),
     ],
 )

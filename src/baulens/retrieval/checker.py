@@ -55,9 +55,12 @@ def _normal(text: str) -> str:
 
 
 def _contains(haystack: str, needle: str) -> bool:
-    """``needle`` occurs as whole tokens: "CEM II" does not match inside "CEM III"."""
-    pattern = r"(?<![\w])" + re.escape(needle) + r"(?![\w])"
-    return re.search(pattern, haystack) is not None
+    """``needle`` occurs as whole tokens: "CEM II" does not match inside "CEM III" and
+    "DIN EN 450" not inside "DIN EN 4500". A needle that starts with a symbol (the "³" of
+    "C³") may follow a letter."""
+    before = r"(?<![\w])" if needle[:1].isalpha() else ""
+    after = r"(?![\w])" if needle[-1:].isalnum() else ""
+    return re.search(before + re.escape(needle) + after, haystack) is not None
 
 
 def _values(text: str) -> set[Decimal]:
