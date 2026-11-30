@@ -403,3 +403,37 @@ def test_download_deadline_interrupts_stalled_body(
     with pytest.raises(TimeoutError):
         _mock_download(archive, lambda request: httpx.Response(200, stream=body))
     assert body.closed
+
+
+def _link_directory(link: Path, target: Path) -> None:
+    """Create a directory symlink, or a junction on Windows without symlink rights."""
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        try:
+            import _winapi  # Windows only
+        except ImportError:
+            pytest.skip("cannot create directory links here")
+        _winapi.CreateJunction(str(target), str(link))  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("linked", ["module", "model"])
+def test_fetch_refuses_links_on_install_path(
+    strength_generation: Path, tmp_path: Path, linked: str
+) -> None:
+    (archive,) = pack_models(
+        ("strength",), tmp_path / "bundles", artifacts_dir=tmp_path / "trained"
+    )
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    install = tmp_path / "installed"
+    module_dir = install / "strength"
+    if linked == "module":
+        install.mkdir()
+        _link_directory(module_dir, outside)
+    else:
+        module_dir.mkdir(parents=True)
+        _link_directory(module_dir / "model", outside)
+    with pytest.raises(BundleError, match="through a link"):
+        fetch_models(("strength",), source=archive, trust_local_bundle=True, artifacts_dir=install)
+    assert not any(outside.iterdir())

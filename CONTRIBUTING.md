@@ -15,14 +15,26 @@ repository's Git hooks, or run `uv run --locked pre-commit run --all-files` on d
 
 ## Model releases
 
-1. Run `uv run --locked baulens models pack --write-manifest <tag>` from the checkout with the
-   trained generations. Keep the two ZIPs, their JSON manifests and `SHA256SUMS` in `dist/models/`.
-2. Copy `dist/models/models.yaml` to `configs/models.yaml`. Open and merge a PR that commits the
-   generated manifest with the real hashes.
-3. Tag the resulting commit on `main`. Push the tag and run `gh release create <tag> --verify-tag`
-   with the same ZIPs, JSON manifests and `SHA256SUMS` from step 1.
-4. In a fresh checkout of the tag, run `uv sync --locked` and
-   `uv run --locked baulens models fetch --tag <tag>` to verify that both assets install.
+The archives are deterministic, so their hashes are known before upload. The manifest with the
+real hashes is merged first and the tag points at that commit. In PowerShell:
+
+```powershell
+$tag = 'v0.1.0'
+$out = "dist/models/$tag"
+# 1. Pack the trained generations and generate the release manifest.
+uv run --locked baulens models pack --module all --out $out --write-manifest $tag
+# 2. Commit "$out/models.yaml" as configs/models.yaml in a PR and merge it.
+# 3. Tag the merge commit on main and upload exactly the files from step 1.
+git switch main; git pull --ff-only origin main
+git tag -a $tag -m "BauLens $tag"; git push origin "refs/tags/$tag"
+gh release create $tag --verify-tag --title $tag --generate-notes `
+  "$out/baulens-strength.zip" "$out/baulens-cracks.zip" `
+  "$out/baulens-strength.json" "$out/baulens-cracks.json" "$out/SHA256SUMS"
+# 4. Verify from a fresh checkout of the tag.
+git worktree add --detach "../BauLens-$tag" $tag
+Push-Location "../BauLens-$tag"; uv sync --locked
+uv run --locked baulens models fetch --module all --tag $tag; Pop-Location
+```
 
 The strength sidecar does not record a split checksum or creation timestamp, so the bundle JSON
 stores `split_checksum` and `created_at` as `null`. Strength uses a grouped holdout by concrete

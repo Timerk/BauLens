@@ -479,6 +479,20 @@ def _offline_checksum(source: Path) -> str:
     return matches[0]
 
 
+def _check_install_path(artifacts_dir: Path, model_dir: Path) -> None:
+    """Refuse links on the install path before any lock or write can follow them.
+
+    A pre-existing symlink or Windows junction at the artifact root, module or model directory
+    would redirect locking, staging and publication outside the artifact tree.
+    """
+    root = artifacts_dir.resolve()
+    for path in (artifacts_dir, model_dir.parent, model_dir):
+        if path.is_symlink() or path.is_junction():
+            raise BundleError(f"refusing to install through a link: {path}")
+    if model_dir.exists() and not model_dir.resolve().is_relative_to(root):
+        raise BundleError(f"model directory resolves outside {root}: {model_dir}")
+
+
 def _install_generation(staging: Path, model_dir: Path, bundle: BundleManifest) -> Path:
     with generation_lock(model_dir):
         previous = current_generations(model_dir)
@@ -516,6 +530,8 @@ def _fetch_bundle(
         name = spec.asset
         if digest == "TODO-to-fill-at-release":
             raise BundleError(f"{spec.module} bundle is pending publication in configs/models.yaml")
+    for module in modules:
+        _check_install_path(artifacts_dir, artifacts_dir / module / "model")
     with TemporaryDirectory(prefix=".bundle-") as temp:
         archive = Path(temp) / "download.zip"
         _get_archive(archive, spec, source, client)
@@ -538,7 +554,9 @@ def _fetch_bundle(
                     "bundle metadata or file SHA-256 values do not match its generation"
                 )
             model_dir = artifacts_dir / bundle.module / "model"
+            _check_install_path(artifacts_dir, model_dir)
             model_dir.mkdir(parents=True, exist_ok=True)
+            _check_install_path(artifacts_dir, model_dir)
             return _install_generation(unpacked, model_dir, bundle)
 
 
