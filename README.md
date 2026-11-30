@@ -15,6 +15,10 @@ Machine-learning support for construction-material inspection, built as a portfo
 Everything runs on a CPU, behind one FastAPI service and a Streamlit dashboard, shipped with
 Docker Compose.
 
+**Demo:** a [1:48 recorded walkthrough](https://github.com/Timerk/BauLens/releases/download/v0.1.0/baulens-walkthrough.mp4)
+of the dashboard ([step by step](docs/walkthrough.md)). The trained models are on the
+[v0.1.0 release](https://github.com/Timerk/BauLens/releases/tag/v0.1.0).
+
 ## Why
 
 Material testing produces decisions with consequences, often from small, heterogeneous datasets.
@@ -248,7 +252,8 @@ docker compose --profile live up --build   # adds Ollama for the experimental LL
 Both profiles need the models in `./artifacts` (run `uv run --locked baulens models fetch`
 first, or train them). They are mounted read-only, and both ports are bound to `127.0.0.1`.
 Images use a glibc base (`python:3.12-slim-bookworm`), because ONNX Runtime and the CPU PyTorch
-wheels have no musl builds. [docs/walkthrough.md](docs/walkthrough.md) is a step-by-step tour
+wheels have no musl builds. [docs/walkthrough.md](docs/walkthrough.md), with a
+[recorded video](https://github.com/Timerk/BauLens/releases/download/v0.1.0/baulens-walkthrough.mp4), is a step-by-step tour
 of the demo.
 
 ### Tests and checks
@@ -263,8 +268,9 @@ no downloaded data.
 ## Engineering practices
 
 - **CI and branch protection.** Every change goes through a pull request to `main`. `lint`,
-  `typecheck`, `test` and `smoke` are required checks, history is linear (squash merges only),
-  and the rules also apply to admins. A `docker` job builds both images with Buildx on every PR.
+  `typecheck`, `test`, `smoke`, `docker (api)` and `docker (dashboard)` are required checks.
+  The two `docker` jobs build both images with Buildx on every PR. History is linear (squash
+  merges only), and the rules also apply to admins.
   Actions are pinned by commit SHA, checkouts do not persist credentials, and the workflow
   token is read-only.
 - **Typed code.** Strict mypy for the package and the dashboard. Pydantic contracts sit between

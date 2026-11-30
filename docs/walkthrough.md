@@ -7,7 +7,17 @@ labels below are quoted as they appear.
 
 ## Recorded walkthrough
 
-Video: _link to be added_
+[Video (MP4, 1:48, 3.8 MB)](https://github.com/Timerk/BauLens/releases/download/v0.1.0/baulens-walkthrough.mp4), attached to the
+v0.1.0 release. It was recorded on 2026-11-30 from the `demo` profile with the published models
+and sped up 1.6×, without audio. It shows, in order:
+
+1. A strength prediction with its 90 % interval and SHAP contributions.
+2. The "Breiter Riss" example image with the crack probability, the decision threshold and
+   Grad-CAM.
+3. A report with code-rendered findings, the template narrative, and the table of 13 checked facts.
+4. The replayed gemma3:4b narrative for case PB-024, labelled "Aufgezeichnete Ausgabe – keine
+   Live-Generierung" and "Replay · LLM experimentell". It is one of the two accepted narratives
+   that held up in the hand review.
 
 ## 1. Start the stack
 
