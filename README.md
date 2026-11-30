@@ -31,7 +31,8 @@ docker compose --profile live up --build   # adds Ollama for the experimental LL
 Reports always contain findings rendered by code; the narrative is the template text by
 default (see [report results](docs/results/report.md)). In the `demo` profile live generation
 is refused, and recorded experimental narratives can be replayed for the recorded test cases,
-labelled as replays. The `live` profile pulls `BAULENS_LLM_MODEL` (default `gemma3:4b`) into a
+labelled as replays. The `live` profile pulls `BAULENS_LLM_MODEL` (default `gemma3:4b`, the
+same model the API uses for live narratives; live requests get 503 until the pull is done) into a
 named volume with a one-shot `ollama-pull` service. See
 [docs/architecture.md](docs/architecture.md) for the components and request flow.
 

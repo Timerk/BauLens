@@ -77,11 +77,12 @@ limitations, recommendation) can come from a model, and only on explicit request
 | `source` | Narrative | Model call | Label in the response and dashboard |
 | --- | --- | --- | --- |
 | `template` (default) | template text | none | `narrative_source=template` |
-| `live` | experimental, checked for numbers and findings; template if it fails | Ollama, one slot (429 when busy), total deadline `live_deadline_s` | `llm_experimental` if delivered |
+| `live` | experimental, checked for numbers and findings; template if it fails, errs or runs out of time | Ollama with `BAULENS_LLM_MODEL` (default `gemma3:4b`); one slot (429 when busy); 503 until the model is pulled; every call, retries included, gets only the remaining `live_deadline_s` (240 s) budget as a wall-clock limit, and late replies are discarded | `llm_experimental` if delivered |
 | `replay` | recorded experimental narrative of a recorded case; template if it failed or no recording exists | none (fresh replay client per request) | `llm_experimental` and `replayed`, "Aufgezeichnete Ausgabe – keine Live-Generierung" |
 
 The report module's free-text mode is evaluation-only and cannot be requested through the
-API. Checks in the response are recomputed on the delivered text; violations of a rejected
+API. `note` is a fixed message per outcome: upstream errors (for example an Ollama error
+body) are logged server-side and never returned. Checks in the response are recomputed on the delivered text; violations of a rejected
 model narrative are returned separately and refer to that candidate's text.
 
 ```mermaid

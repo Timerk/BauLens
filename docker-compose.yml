@@ -6,7 +6,8 @@
 # demo: reports use the template narrative by default; recorded experimental LLM narratives
 #       can be replayed for the recorded test cases and are labelled as replays. Live
 #       generation is refused (BAULENS_LLM_MODE=replay).
-# live: adds Ollama and a one-shot model pull; the API may call the model on request.
+# live: adds Ollama and a one-shot pull of BAULENS_LLM_MODEL (default gemma3:4b), the
+#       model the API uses for live narratives.
 #
 # Model weights are not in git: produce them with `make strength cracks` (see README). They
 # are mounted read-only from ./artifacts.
@@ -34,6 +35,9 @@ x-ollama: &ollama
   image: ollama/ollama:${OLLAMA_VERSION:-0.40.18}
   profiles: [live]
 
+# One model for pulling and for live requests; it must be listed in configs/report.yaml.
+x-llm-model: &llm-model ${BAULENS_LLM_MODEL:-gemma3:4b}
+
 services:
   api-demo:
     <<: *api
@@ -46,7 +50,13 @@ services:
     profiles: [live]
     environment:
       BAULENS_LLM_MODE: live
+      BAULENS_LLM_MODEL: *llm-model
       OLLAMA_HOST: http://ollama:11434
+    # Ollama must answer; the model pull may still run. Until it has finished, live
+    # requests get 503 "model not ready" while template and replay reports keep working.
+    depends_on:
+      ollama:
+        condition: service_healthy
 
   dashboard:
     build:
@@ -88,7 +98,7 @@ services:
     <<: *ollama
     environment:
       OLLAMA_HOST: http://ollama:11434
-    entrypoint: ["ollama", "pull", "${BAULENS_LLM_MODEL:-gemma3:4b}"]
+    entrypoint: ["ollama", "pull", *llm-model]
     depends_on:
       ollama:
         condition: service_healthy

@@ -27,8 +27,8 @@ WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
 COPY configs ./configs
 # Recorded experimental narratives and the case manifest they belong to (demo replays).
-COPY data/report_replays ./data/report_replays
-COPY data/report_cases ./data/report_cases
+COPY data/report_replays/*.jsonl ./data/report_replays/
+COPY data/report_cases/cases.jsonl ./data/report_cases/cases.jsonl
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     MPLCONFIGDIR=/tmp/matplotlib

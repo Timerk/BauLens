@@ -39,4 +39,6 @@ Consequences: the API image carries the full ML stack (~2 GB, mostly PyTorch for
 the package has one dependency set, so Streamlit is installed there too). A public demo
 still needs a way to obtain the model weights, which this decision leaves open. A live
 narrative takes tens of seconds on a CPU; the API runs one at a time (429 otherwise) under
-a total deadline, so live requests cannot exhaust the inference threadpool.
+a wall-clock budget that every call, retries included, shares (late replies are
+discarded), so live requests cannot exhaust the inference threadpool or outlast the
+dashboard's timeout.
