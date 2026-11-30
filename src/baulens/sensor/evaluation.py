@@ -1,4 +1,8 @@
-"""Score the frozen detector and its reference once on the test period (ADR 0006)."""
+"""Score the frozen detector and its reference on the test period (ADR 0006).
+
+This is the only step that opens test-period files. Scores are cached per fitted artifact,
+so rebuilding the report never rescores.
+"""
 
 from __future__ import annotations
 
@@ -20,11 +24,19 @@ from baulens.sensor.features import HEALTHY, feature_names
 from baulens.sensor.figures import plot_temperature_dependence, plot_test_states, plot_timeline
 from baulens.sensor.protocol import (
     DetectionSummary,
+    bootstrap_auroc_difference,
     bootstrap_detection,
     decision_statistic,
     summarize,
+    window_spans,
 )
-from baulens.sensor.reporting import ExtremeBlocks, TestOutcome, render_results
+from baulens.sensor.reporting import (
+    ExtremeBlocks,
+    PairedDifference,
+    TestOutcome,
+    WindowCoverage,
+    render_results,
+)
 from baulens.sensor.training import (
     FIT_FILES,
     METADATA_FILE,
@@ -33,12 +45,16 @@ from baulens.sensor.training import (
     FittedSensor,
     Stream,
     load_stream,
+    partition_counts,
     run_identity,
+    test_period_files,
 )
 from baulens.strength.artifacts import atomic_file
 
 THRESHOLD_TOLERANCE = 1e-9
 EXTREME_FACTOR = 10.0
+BLOCK_SECONDS = 600
+GAP_SECONDS = 3600
 
 
 @dataclass(frozen=True)
@@ -62,9 +78,11 @@ def _evaluate(config: SensorConfig, root: Path) -> SensorEvaluation:
     artifact = FittedSensor.from_bytes(files[MODEL_FILE])
     metadata = json.loads(files[METADATA_FILE])
     selection = json.loads(files[SELECTION_FILE])
-    version, data_sha256 = run_identity(config, project_path(config.data_dir))
+    version, data_sha256, development = run_identity(config)
     if version != artifact.version or data_sha256 != artifact.data_sha256:
         raise ValueError("This configuration or data differs from the fitted artifact")
+    if metadata.get("development_freeze", {}).get("files") != development:
+        raise ValueError("The development files differ from the training freeze")
     fitted_id = sha256(files[MODEL_FILE]).hexdigest()
     if any(
         record.get("model_version") != version or record.get("fitted_artifact_sha256") != fitted_id
@@ -72,7 +90,9 @@ def _evaluate(config: SensorConfig, root: Path) -> SensorEvaluation:
     ):
         raise ValueError("The model and training records differ. Run sensor train again")
 
-    stream = load_stream(config)
+    stream = load_stream(config, include_test=True)
+    test_files = test_period_files(config)
+    test_counts = partition_counts(stream, ("test",))["test"]
     scores = _stream_scores(stream, artifact, root / "holdout" / f"{fitted_id}.csv")
     frame = stream.frame
     test_mask = stream.masks["test"]
@@ -92,9 +112,19 @@ def _evaluate(config: SensorConfig, root: Path) -> SensorEvaluation:
         )
         outcomes.append(TestOutcome(role, candidate, summary, intervals))
 
+    winner_rolled = statistics[artifact.winner.label][0][test_mask]
+    reference_rolled = statistics[artifact.reference.label][0][test_mask]
+    paired = None
+    if artifact.reference != artifact.winner:
+        point, interval = bootstrap_auroc_difference(
+            test, winner_rolled, reference_rolled, config.bootstrap_resamples, config.seed
+        )
+        paired = PairedDifference(point, interval)
+    coverage = window_coverage(frame, test_mask, artifact.winner.window, outcomes[0].summary)
     extremes = extreme_blocks(
         test,
         scores["winner_score"].to_numpy()[test_mask],
+        winner_rolled,
         artifact.threshold,
         artifact.detector.standardized_residuals(
             stream.features[artifact.winner.features][test_mask], stream.covariates[test_mask]
@@ -116,6 +146,7 @@ def _evaluate(config: SensorConfig, root: Path) -> SensorEvaluation:
         config.periods,
         artifact.winner.label,
         figure_dir / "timeline.png",
+        data_gaps(pd.DatetimeIndex(frame.index)),
     )
     test_statistics = {
         label: (values[test_mask], limit) for label, (values, limit) in statistics.items()
@@ -129,6 +160,8 @@ def _evaluate(config: SensorConfig, root: Path) -> SensorEvaluation:
         {
             "model_version": version,
             "fitted_artifact_sha256": fitted_id,
+            "test_files": test_files,
+            "test_partition": test_counts,
             "outcomes": [
                 {
                     "role": outcome.role,
@@ -143,6 +176,8 @@ def _evaluate(config: SensorConfig, root: Path) -> SensorEvaluation:
                 for target, summary in operating
             ],
             "extreme_blocks": asdict(extremes) if extremes is not None else None,
+            "exploratory_paired_auroc_difference": asdict(paired) if paired else None,
+            "window_coverage": asdict(coverage),
         },
     )
     with atomic_file(root / "test_predictions.csv") as staged:
@@ -158,6 +193,9 @@ def _evaluate(config: SensorConfig, root: Path) -> SensorEvaluation:
                 outcomes,
                 operating,
                 extremes,
+                paired,
+                coverage,
+                {**metadata["partitions"], "test": test_counts},
                 metadata,
                 selection,
                 config,
@@ -193,27 +231,71 @@ def _stream_scores(stream: Stream, artifact: FittedSensor, cache: Path) -> pd.Da
 def extreme_blocks(
     test: pd.DataFrame,
     block_scores: np.ndarray,
+    statistic: np.ndarray,
     threshold: float,
     residuals: np.ndarray,
     names: list[str],
 ) -> ExtremeBlocks | None:
-    """Describe test blocks whose own score exceeds ``EXTREME_FACTOR`` times the threshold."""
+    """Describe test blocks whose own (unrolled) score exceeds ``EXTREME_FACTOR`` thresholds.
+
+    The alarm uses the rolling median, so the overlap with healthy alarm blocks is reported
+    separately. This is a descriptive lead, not an attribution of alarms.
+    """
     extreme = block_scores > EXTREME_FACTOR * threshold
     if not extreme.any():
         return None
     part = test.loc[extreme]
-    healthy = int((part["state"] == HEALTHY).sum())
+    healthy = (test["state"] == HEALTHY).to_numpy()
+    largest = pd.Series(np.abs(residuals[extreme]).argmax(axis=1)).value_counts()
+    top = int(largest.index[0])
     spread = pd.Series(np.median(np.abs(residuals[extreme]), axis=0), index=names)
-    top = spread.sort_values(ascending=False).head(2)
-    months = pd.DatetimeIndex(part.index).to_period("M").value_counts()
+    others = spread.drop(names[top])
+    months = pd.DatetimeIndex(part.index).to_period("M").value_counts().sort_index()
+    healthy_alarms = healthy & (statistic > threshold)
     return ExtremeBlocks(
         factor=EXTREME_FACTOR,
         blocks=int(extreme.sum()),
-        healthy=healthy,
-        damaged=int(extreme.sum()) - healthy,
-        months=[f"{month:%B %Y}: {count}" for month, count in months.sort_index().items()],
-        channels=[(str(name), float(value)) for name, value in top.items()],
+        healthy=int((healthy & extreme).sum()),
+        damaged=int((~healthy & extreme).sum()),
+        months=[f"{month:%B %Y}: {count}" for month, count in months.items()],
+        channel=names[top],
+        channel_largest_count=int(largest.iloc[0]),
+        channel_median_abs_z=float(spread.iloc[top]),
+        next_channel=str(others.idxmax()),
+        next_median_abs_z=float(others.max()),
+        healthy_alarm_blocks=int(healthy_alarms.sum()),
+        healthy_alarms_also_extreme=int((healthy_alarms & extreme).sum()),
     )
+
+
+def window_coverage(
+    frame: pd.DataFrame, test_mask: np.ndarray, window: int, summary: DetectionSummary
+) -> WindowCoverage:
+    """How far the block-count window reaches in time on test, and what it held at onsets."""
+    index = pd.DatetimeIndex(frame.index)
+    spans = window_spans(index, window)[test_mask]
+    nominal = window * BLOCK_SECONDS
+    position = pd.Series(np.arange(len(index)), index=index)
+    onset_other_blocks = {}
+    for episode in summary.episodes:
+        last = int(position[pd.Timestamp(episode.start)])
+        rows = frame["episode"].iloc[max(0, last - window + 1) : last + 1]
+        onset_other_blocks[episode.name] = int((rows != episode.name).sum())
+    return WindowCoverage(
+        window=window,
+        nominal_hours=nominal / 3600,
+        test_windows=int(np.isfinite(spans).sum()),
+        longer_than_nominal=int((spans > nominal).sum()),
+        max_span_hours=float(np.nanmax(spans)) / 3600,
+        onset_other_blocks=onset_other_blocks,
+    )
+
+
+def data_gaps(index: pd.DatetimeIndex) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
+    """Intervals between consecutive usable blocks longer than ``GAP_SECONDS``."""
+    seconds = np.diff(index.as_unit("ns").asi8) / 1e9
+    starts = [int(number) for number in np.flatnonzero(seconds > GAP_SECONDS)]
+    return [(index[number], index[number + 1]) for number in starts]
 
 
 def _check_threshold(calibration: np.ndarray, threshold: float, config: SensorConfig) -> None:

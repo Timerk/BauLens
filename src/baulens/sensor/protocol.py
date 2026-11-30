@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import cast
@@ -36,10 +37,21 @@ def partition_masks(frame: pd.DataFrame, periods: SensorPeriods) -> dict[str, np
 def decision_statistic(scores: np.ndarray, window: int) -> np.ndarray:
     """Causal rolling median over the current and ``window - 1`` previous usable blocks.
 
-    The first ``window - 1`` blocks of the stream have no value (NaN).
+    The window counts usable blocks, not time: across a data gap it reaches further back
+    than ``window`` times 10 minutes (see :func:`window_spans`). The first ``window - 1`` blocks
+    of the stream have no value (NaN).
     """
     rolled = pd.Series(scores).rolling(window, min_periods=window).median()
     return rolled.to_numpy(dtype=float)
+
+
+def window_spans(index: pd.DatetimeIndex, window: int) -> np.ndarray:
+    """Time from the oldest to the newest block end in each decision window (NaN at start)."""
+    times = index.as_unit("ns").asi8.astype(float)
+    spans = np.full(len(index), np.nan)
+    if len(index) >= window:
+        spans[window - 1 :] = (times[window - 1 :] - times[: len(index) - window + 1]) / 1e9
+    return spans
 
 
 def alarm_threshold(statistic: np.ndarray, false_alarm_target: float) -> float:
@@ -56,15 +68,18 @@ class EpisodeResult:
     start: str
     end: str
     blocks: int
+    alarms: int
     detection_rate: float
     auroc: float | None
     delay_hours: float | None
+    alarm_at_onset: bool
 
 
 @dataclass(frozen=True)
 class DetectionSummary:
     threshold: float
     healthy_blocks: int
+    false_alarms: int
     false_alarm_rate: float
     mean_detection_rate: float | None
     auroc: float | None
@@ -93,6 +108,7 @@ def summarize(frame: pd.DataFrame, statistic: np.ndarray, threshold: float) -> D
                 start=index[0].isoformat(),
                 end=index[-1].isoformat(),
                 blocks=len(positions),
+                alarms=int(hits.sum()),
                 detection_rate=float(hits.mean()),
                 auroc=_auroc(statistic[healthy], damaged_statistic[positions]),
                 delay_hours=(
@@ -100,11 +116,13 @@ def summarize(frame: pd.DataFrame, statistic: np.ndarray, threshold: float) -> D
                     if first_alarm is not None
                     else None
                 ),
+                alarm_at_onset=bool(hits[0]),
             )
         )
     return DetectionSummary(
         threshold=threshold,
         healthy_blocks=int(healthy.sum()),
+        false_alarms=int(alarms[healthy].sum()),
         false_alarm_rate=float(alarms[healthy].mean()) if healthy.any() else float("nan"),
         mean_detection_rate=(
             float(np.mean([episode.detection_rate for episode in episodes])) if episodes else None
@@ -136,20 +154,8 @@ def bootstrap_detection(
     present = np.isfinite(statistic)
     frame, statistic = frame.loc[present], statistic[present]
     alarms = statistic > threshold
-    units = frame.groupby(["episode", "day"], sort=True).indices
-    by_state: dict[str, list[np.ndarray]] = {}
-    for key, rows in units.items():
-        episode = cast(tuple[str, object], key)[0]
-        by_state.setdefault(str(episode), []).append(np.asarray(rows))
-    generator = np.random.default_rng(seed)
     samples: dict[str, list[float]] = {}
-    for _ in range(resamples):
-        drawn = {
-            state: np.concatenate(
-                [groups[i] for i in generator.integers(len(groups), size=len(groups))]
-            )
-            for state, groups in by_state.items()
-        }
+    for drawn in _resampled_units(frame, resamples, seed):
         rates = []
         for state, rows in drawn.items():
             rate = float(alarms[rows].mean())
@@ -166,7 +172,63 @@ def bootstrap_detection(
             auroc = _auroc(statistic[healthy_rows], statistic[np.concatenate(damaged)])
             if auroc is not None:
                 samples.setdefault("auroc", []).append(auroc)
-    return {
-        key: (float(np.quantile(values, 0.025)), float(np.quantile(values, 0.975)))
-        for key, values in samples.items()
-    }
+    return {key: _interval(values) for key, values in samples.items()}
+
+
+def bootstrap_auroc_difference(
+    frame: pd.DataFrame,
+    first: np.ndarray,
+    second: np.ndarray,
+    resamples: int,
+    seed: int,
+) -> tuple[float, tuple[float, float]]:
+    """Paired AUROC difference ``first - second`` on the same blocks and the same resamples.
+
+    Uses the (UTC day, state) units of :func:`bootstrap_detection`; with the same seed and
+    blocks, both draw identical resamples.
+    """
+    present = np.isfinite(first) & np.isfinite(second)
+    frame, first, second = frame.loc[present], first[present], second[present]
+    healthy = (frame["state"] == HEALTHY).to_numpy()
+    point = _difference(first, second, np.flatnonzero(healthy), np.flatnonzero(~healthy))
+    if point is None:
+        raise ValueError("A paired AUROC needs healthy and damaged blocks")
+    samples = []
+    for drawn in _resampled_units(frame, resamples, seed):
+        damaged = [rows for state, rows in drawn.items() if state != HEALTHY]
+        if HEALTHY in drawn and damaged:
+            value = _difference(first, second, drawn[HEALTHY], np.concatenate(damaged))
+            if value is not None:
+                samples.append(value)
+    return point, _interval(samples)
+
+
+def _difference(
+    first: np.ndarray, second: np.ndarray, healthy: np.ndarray, damaged: np.ndarray
+) -> float | None:
+    ours = _auroc(first[healthy], first[damaged])
+    theirs = _auroc(second[healthy], second[damaged])
+    return None if ours is None or theirs is None else ours - theirs
+
+
+def _resampled_units(
+    frame: pd.DataFrame, resamples: int, seed: int
+) -> Iterator[dict[str, np.ndarray]]:
+    """Row positions per state for each resample of (UTC day, state) units within states."""
+    units = frame.groupby(["episode", "day"], sort=True).indices
+    by_state: dict[str, list[np.ndarray]] = {}
+    for key, rows in units.items():
+        episode = cast(tuple[str, object], key)[0]
+        by_state.setdefault(str(episode), []).append(np.asarray(rows))
+    generator = np.random.default_rng(seed)
+    for _ in range(resamples):
+        yield {
+            state: np.concatenate(
+                [groups[i] for i in generator.integers(len(groups), size=len(groups))]
+            )
+            for state, groups in by_state.items()
+        }
+
+
+def _interval(values: list[float]) -> tuple[float, float]:
+    return float(np.quantile(values, 0.025)), float(np.quantile(values, 0.975))

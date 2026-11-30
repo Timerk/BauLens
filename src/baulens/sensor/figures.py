@@ -44,13 +44,31 @@ def plot_timeline(
     periods: SensorPeriods,
     label: str,
     path: Path,
+    gaps: list[tuple[pd.Timestamp, pd.Timestamp]] | None = None,
 ) -> None:
-    """Decision statistic over the whole year with damage episodes and partition bounds."""
+    """Decision statistic over the whole year with damage episodes, partition bounds and gaps.
+
+    The line is broken at each gap, and gaps are ticked at the bottom of the upper panel.
+    """
     figure, (top, bottom) = plt.subplots(
         2, 1, figsize=(11, 5.6), sharex=True, height_ratios=[3, 1.2], layout="constrained"
     )
-    ratio = statistic / threshold
-    top.plot(frame.index, ratio, color=WINNER_COLOR, linewidth=0.6, label=label)
+    ratio = pd.Series(statistic / threshold, index=frame.index)
+    gaps = gaps or []
+    broken = pd.concat(
+        [ratio, pd.Series(np.nan, index=[start + (end - start) / 2 for start, end in gaps])]
+    ).sort_index()
+    top.plot(broken.index, broken.to_numpy(), color=WINNER_COLOR, linewidth=0.6, label=label)
+    if gaps:
+        top.vlines(
+            [start + (end - start) / 2 for start, end in gaps],
+            0,
+            0.04,
+            transform=top.get_xaxis_transform(),
+            color=NEUTRAL,
+            linewidth=0.8,
+            label="Data gap > 1 h",
+        )
     top.axhline(1, color=NEUTRAL, linewidth=1, linestyle="--", label="Threshold (1% false alarms)")
     top.set_yscale("log")
     top.set_ylabel("Statistic / threshold")

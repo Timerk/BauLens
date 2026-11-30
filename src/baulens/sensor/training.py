@@ -1,6 +1,7 @@
 """Select a detector on later validation blocks, refit it and freeze its threshold (ADR 0006).
 
-Training never scores a block from the test period.
+Training opens only the monthly files before ``test_start``: it never reads, hashes or counts
+a test-period file. ``baulens sensor evaluate`` is the only step that loads test data.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from hashlib import sha256
 from importlib.metadata import version as package_version
 from pathlib import Path
 from time import perf_counter
-from typing import Any, cast
+from typing import Any, cast, get_args
 
 import joblib  # type: ignore[import-untyped]
 import numpy as np
@@ -22,7 +23,7 @@ from threadpoolctl import threadpool_limits  # type: ignore[import-untyped]
 
 from baulens.artifacts import publish_generation, staging_directory, write_json_atomic
 from baulens.config import SensorConfig, SensorFeatures
-from baulens.data.lumo import load_blocks, metafiles
+from baulens.data.lumo import file_month, load_blocks, metafiles, metafiles_before
 from baulens.paths import portable_config, project_path
 from baulens.seed import seed_everything
 from baulens.sensor.detectors import DETECTOR_ORDER, Candidate, Detector, MlpSettings
@@ -40,6 +41,7 @@ MODEL_FILE = "detector.joblib"
 METADATA_FILE = "metadata.json"
 SELECTION_FILE = "selection.json"
 FIT_FILES = (MODEL_FILE, METADATA_FILE, SELECTION_FILE)
+DEVELOPMENT_PARTITIONS = tuple(name for name in PARTITIONS if name != "test")
 
 
 @dataclass
@@ -74,7 +76,11 @@ class TrainResult:
 
 @dataclass(frozen=True)
 class Stream:
-    """Usable blocks with masks, features per feature set and covariates."""
+    """Usable blocks with masks, features for every feature set and covariates.
+
+    All feature sets are built, not only the selection grid, because the pre-registered
+    reference may use a set that the grid leaves out.
+    """
 
     blocks: PreparedBlocks
     masks: dict[str, np.ndarray]
@@ -86,38 +92,60 @@ class Stream:
         return self.blocks.frame
 
 
-def run_identity(config: SensorConfig, data_dir: Path) -> tuple[str, str]:
-    """Model version from the configuration and a digest over every metafile."""
-    files = metafiles(data_dir)
+def file_digests(data_dir: Path, files: list[Path]) -> dict[str, str]:
+    """SHA-256 per metafile, keyed by its POSIX path relative to ``data_dir``."""
+    return {
+        path.relative_to(data_dir).as_posix(): sha256(path.read_bytes()).hexdigest()
+        for path in files
+    }
+
+
+def development_files(config: SensorConfig) -> dict[str, str]:
+    """Digests of the metafiles before ``test_start``, the only files training may read."""
+    data_dir = project_path(config.data_dir)
+    files = metafiles_before(data_dir, pd.Timestamp(config.periods.test_start))
     if not files:
         raise FileNotFoundError(
             f"No LUMO metafiles below {data_dir}. Run baulens data download lumo"
         )
-    listing = "".join(
-        f"{path.relative_to(data_dir).as_posix()}:{sha256(path.read_bytes()).hexdigest()}\n"
-        for path in files
-    )
+    return file_digests(data_dir, files)
+
+
+def test_period_files(config: SensorConfig) -> dict[str, str]:
+    """Digests of the metafiles from ``test_start`` on; only evaluation calls this."""
+    data_dir = project_path(config.data_dir)
+    cutoff = pd.Timestamp(config.periods.test_start)
+    later = [path for path in metafiles(data_dir) if file_month(path).start_time >= cutoff]
+    return file_digests(data_dir, later)
+
+
+def run_identity(config: SensorConfig) -> tuple[str, str, dict[str, str]]:
+    """Model version from the configuration and the development files only."""
+    files = development_files(config)
+    listing = "".join(f"{name}:{digest}\n" for name, digest in files.items())
     data_sha256 = sha256(listing.encode()).hexdigest()
     settings = json.dumps(config.model_dump(mode="json"), sort_keys=True).replace("\\\\", "/")
-    return sha256(f"{settings}\n{data_sha256}".encode()).hexdigest()[:12], data_sha256
+    version = sha256(f"{settings}\n{data_sha256}".encode()).hexdigest()[:12]
+    return version, data_sha256, files
 
 
-def load_stream(config: SensorConfig) -> Stream:
+def load_stream(config: SensorConfig, *, include_test: bool) -> Stream:
+    """Usable blocks; without ``include_test`` only development files are opened."""
     periods = config.periods
-    blocks = prepare(
-        load_blocks(project_path(config.data_dir)),
-        pd.Timestamp(periods.start),
-        pd.Timestamp(periods.end),
-    )
+    cutoff = pd.Timestamp(periods.test_start)
+    raw = load_blocks(project_path(config.data_dir), before=None if include_test else cutoff)
+    end = pd.Timestamp(periods.end) if include_test else cutoff
+    blocks = prepare(raw, pd.Timestamp(periods.start), end)
     frame = blocks.frame
     masks = partition_masks(frame, periods)
-    empty = [name for name in PARTITIONS if not masks[name].any()]
+    required = PARTITIONS if include_test else DEVELOPMENT_PARTITIONS
+    empty = [name for name in required if not masks[name].any()]
     if empty:
         raise ValueError(f"No usable blocks in partition(s): {', '.join(empty)}")
     return Stream(
         blocks,
         masks,
-        {name: feature_matrix(frame, name) for name in config.feature_sets},
+        {name: feature_matrix(frame, name) for name in get_args(SensorFeatures)},
         covariates(frame),
     )
 
@@ -132,9 +160,11 @@ def train(config: SensorConfig) -> TrainResult:
 def _train(config: SensorConfig, root: Path) -> TrainResult:
     started = perf_counter()
     seed_everything(config.seed)
-    version, data_sha256 = run_identity(config, project_path(config.data_dir))
-    stream = load_stream(config)
+    version, data_sha256, files = run_identity(config)
+    stream = load_stream(config, include_test=False)
     development = np.asarray(stream.frame.index < pd.Timestamp(config.periods.test_start))
+    if not development.all():
+        raise ValueError("Training loaded a block from the test period")
 
     rows = select_candidates(stream, development, config)
     winner = choose_winner(rows, config.selection_tie_tolerance)
@@ -165,6 +195,11 @@ def _train(config: SensorConfig, root: Path) -> TrainResult:
     metadata = {
         "model_version": version,
         "data_sha256": data_sha256,
+        "development_freeze": {
+            "test_start": pd.Timestamp(config.periods.test_start).isoformat(),
+            "files": files,
+            "test_files_read": False,
+        },
         "config": portable_config(config.model_dump(mode="json")),
         "dropped_blocks": stream.blocks.dropped,
         "partitions": partition_counts(stream),
@@ -288,18 +323,33 @@ def leakage_diagnostic(
     random_threshold = alarm_threshold(statistic[held[development]], config.false_alarm_target)
     later = statistic[stream.masks["threshold"][development]]
     later = later[np.isfinite(later)]
+    # How many fitted rows each held-out block's rolling window contains.
+    fitted_in_window = (
+        pd.Series(fit[development].astype(float))
+        .rolling(candidate.window, min_periods=candidate.window)
+        .sum()
+        .to_numpy()[held[development]]
+    )
+    fitted_in_window = fitted_in_window[np.isfinite(fitted_in_window)]
     return {
+        "random_fit_blocks": int(fit.sum()),
+        "chronological_fit_blocks": int(stream.masks["final_fit"].sum()),
         "random_holdout_blocks": int(held.sum()),
         "random_threshold": random_threshold,
         "chronological_threshold": chronological_threshold,
         "later_false_alarm_rate_at_random_threshold": float((later > random_threshold).mean()),
         "later_blocks": len(later),
+        "window": candidate.window,
+        "holdout_windows_with_fitted_rows": float((fitted_in_window > 0).mean()),
+        "holdout_window_fitted_rows_median": float(np.median(fitted_in_window)),
     }
 
 
-def partition_counts(stream: Stream) -> dict[str, dict[str, object]]:
+def partition_counts(
+    stream: Stream, names: tuple[str, ...] = DEVELOPMENT_PARTITIONS
+) -> dict[str, dict[str, object]]:
     counts: dict[str, dict[str, object]] = {}
-    for name in PARTITIONS:
+    for name in names:
         part = stream.frame.loc[stream.masks[name]]
         healthy = part["state"] == HEALTHY
         counts[name] = {

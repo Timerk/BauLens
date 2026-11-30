@@ -117,6 +117,9 @@ class SensorPeriods(BaseModel):
             and self.start < self.threshold_start < self.test_start < self.end
         ):
             raise ValueError("periods must satisfy start < fits < threshold < test start < end")
+        if self.test_start != datetime(self.test_start.year, self.test_start.month, 1):
+            # Training then reads whole monthly files only and never opens a test-period file.
+            raise ValueError("test_start must be the first day of a month at 00:00")
         return self
 
 

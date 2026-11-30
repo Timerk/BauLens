@@ -13,7 +13,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import h5py  # type: ignore[import-untyped]
 import numpy as np
 import pandas as pd
 
@@ -37,22 +36,39 @@ def metafiles(data_dir: Path) -> list[Path]:
     return sorted(data_dir.rglob(FILE_PATTERN), key=lambda path: path.name)
 
 
-def load_blocks(data_dir: Path) -> pd.DataFrame:
-    """Read every metafile into one frame indexed by block end time (UTC), sorted.
+def file_month(path: Path) -> pd.Period:
+    """Month of a metafile from its name, ``SHMTS_<yyyymm>_meta_struct.mat``."""
+    try:
+        return pd.Period(path.name.split("_")[1], freq="M")
+    except (IndexError, ValueError) as error:
+        raise LumoFormatError(f"{path.name}: no month in the file name") from error
+
+
+def metafiles_before(data_dir: Path, cutoff: pd.Timestamp) -> list[Path]:
+    """Metafiles whose month starts before ``cutoff``; later files are never opened."""
+    return [path for path in metafiles(data_dir) if file_month(path).start_time < cutoff]
+
+
+def load_blocks(data_dir: Path, *, before: pd.Timestamp | None = None) -> pd.DataFrame:
+    """Read metafiles into one frame indexed by block end time (UTC), sorted.
 
     Columns are ``code`` (the 19-digit state string) and ``<statistic>-<channel>`` for the
-    66 statistics. A block listed twice (same file name) is kept once.
+    66 statistics. A block listed twice (same file name) is kept once. With ``before``, only
+    files of months starting before it are read and later blocks are dropped.
     """
-    files = metafiles(data_dir)
+    files = metafiles(data_dir) if before is None else metafiles_before(data_dir, before)
     if not files:
         raise FileNotFoundError(f"No LUMO metafiles ({FILE_PATTERN}) below {data_dir}")
     frame = pd.concat([read_metafile(path) for path in files])
+    if before is not None:
+        frame = frame.loc[frame.index < before]
     frame = frame[~frame.index.duplicated(keep="first")].sort_index()
     frame.index.name = "end_time"
     return frame
 
 
 def read_metafile(path: Path) -> pd.DataFrame:
+    h5py = _h5py()
     with h5py.File(path, "r") as file:
         try:
             dat = file["Dat"]
@@ -77,6 +93,17 @@ def read_metafile(path: Path) -> pd.DataFrame:
     frame = pd.DataFrame(data.T, columns=names, index=end_times)
     frame.insert(0, "code", codes)
     return frame.loc[:, ["code", *expected]]
+
+
+def _h5py() -> Any:
+    try:
+        import h5py  # type: ignore[import-untyped]
+    except ImportError as error:  # pragma: no cover - depends on the installed groups
+        raise ImportError(
+            "Reading LUMO metafiles needs h5py from the sensor dependency group: "
+            "uv sync --group sensor"
+        ) from error
+    return h5py
 
 
 def _text(file: Any, ref: Any) -> str:

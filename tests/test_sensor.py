@@ -31,10 +31,12 @@ from baulens.sensor.features import (
 )
 from baulens.sensor.protocol import (
     alarm_threshold,
+    bootstrap_auroc_difference,
     bootstrap_detection,
     decision_statistic,
     partition_masks,
     summarize,
+    window_spans,
 )
 from baulens.sensor.training import FIT_FILES, METADATA_FILE, choose_winner
 
@@ -148,13 +150,21 @@ def test_partitions_are_time_ordered_and_fit_on_healthy_blocks(blocks: pd.DataFr
     assert (~healthy[masks["selection_validation"]]).any()
 
 
-def test_periods_must_be_ordered() -> None:
+def test_periods_must_be_ordered_and_test_must_start_a_month() -> None:
     with pytest.raises(ValidationError, match="periods must satisfy"):
         SensorPeriods(
             start="2021-01-01",
             selection_fit_end="2020-10-13",
             threshold_start="2021-02-01",
             test_start="2021-03-01",
+            end="2021-08-01",
+        )
+    with pytest.raises(ValidationError, match="first day of a month"):
+        SensorPeriods(
+            start="2020-08-01",
+            selection_fit_end="2020-10-13",
+            threshold_start="2021-01-01",
+            test_start="2021-03-02",
             end="2021-08-01",
         )
 
@@ -181,10 +191,15 @@ def test_summary_counts_alarms_and_delay() -> None:
     statistic = np.array([1, 5, 1, 1, 1, 1, 6, 7], dtype=float)
     summary = summarize(frame, statistic, threshold=4.0)
     assert summary.healthy_blocks == 4
+    assert summary.false_alarms == 1
     assert summary.false_alarm_rate == pytest.approx(0.25)
     (episode,) = summary.episodes
+    assert episode.alarms == 2
     assert episode.detection_rate == pytest.approx(0.5)
     assert episode.delay_hours == pytest.approx(24.0)
+    assert not episode.alarm_at_onset
+    onset = summarize(frame, np.array([1, 1, 1, 9, 9, 1, 1, 1], dtype=float), 4.0)
+    assert onset.episodes[0].alarm_at_onset and onset.episodes[0].delay_hours == 0
     assert summary.mean_detection_rate == pytest.approx(0.5)
     assert alarm_threshold(np.array([np.nan, 1, 2, 3, 4]), 0.25) == pytest.approx(3.25)
 
@@ -202,6 +217,25 @@ def test_bootstrap_resamples_day_units_within_states() -> None:
     assert bootstrap_detection(frame, mixed, 4.0, 200, 1) == bootstrap_detection(
         frame, mixed, 4.0, 200, 1
     )
+
+
+def test_paired_auroc_difference_uses_the_same_resamples() -> None:
+    frame = _toy_frame()
+    better = np.array([1, 2, 1, 2, 5, 6, 5, 6], dtype=float)
+    worse = np.array([1, 5, 1, 2, 2, 6, 1, 6], dtype=float)
+    point, (low, high) = bootstrap_auroc_difference(frame, better, better, 100, seed=3)
+    assert point == 0 and low == 0 and high == 0
+    point, (low, high) = bootstrap_auroc_difference(frame, better, worse, 100, seed=3)
+    assert point > 0 and low <= point <= high
+
+
+def test_window_spans_count_blocks_not_time() -> None:
+    index = pd.DatetimeIndex(
+        ["2021-03-01 00:10", "2021-03-01 00:20", "2021-03-01 03:20", "2021-03-01 03:30"]
+    )
+    spans = window_spans(index, 2)
+    assert np.isnan(spans[0])
+    np.testing.assert_allclose(spans[1:], [600, 3 * 3600, 600])
 
 
 def test_eov_compensation_removes_a_temperature_trend() -> None:
@@ -253,7 +287,6 @@ def test_sensor_cli_smoke_scores_test_once(
     model_dir = settings.artifacts_dir / "model"
     _, files = read_generation(model_dir, FIT_FILES)
     metadata = json.loads(files[METADATA_FILE])
-    assert metadata["partitions"]["test"]["first"] >= "2021-03-01"
     assert metadata["partitions"]["final_fit"]["damaged_blocks"] == 0
     assert set(metadata["operating_points"]) == {"0.05", "0.1"}
     selection = json.loads(files["selection.json"])["candidates"]
@@ -262,8 +295,16 @@ def test_sensor_cli_smoke_scores_test_once(
     winner = metrics["outcomes"][0]["summary"]
     assert len(winner["episodes"]) == 4
     assert winner["auroc"] > 0.8
+    assert metadata["development_freeze"]["test_files_read"] is False
+    assert all(name < "2021/SHMTS_202103" for name in metadata["development_freeze"]["files"])
+    assert "test" not in metadata["partitions"]
+    assert set(metrics["test_files"]) == {
+        f"2021/SHMTS_2021{month:02d}_meta_struct.mat" for month in range(3, 8)
+    }
+    assert metrics["exploratory_paired_auroc_difference"] is not None
     report = settings.results_path.read_text(encoding="utf-8")
-    assert report.index("## Limitations") < report.index("## Test results (scored once)")
+    assert report.index("## Limitations") < report.index("## Test results (reported frozen run")
+    assert "Paired comparison with the reference (exploratory)" in report
     assert "Other false-alarm budgets (descriptive)" in report
     assert sorted(path.name for path in settings.figures_dir.glob("*.png")) == [
         "temperature.png",
@@ -271,7 +312,8 @@ def test_sensor_cli_smoke_scores_test_once(
         "timeline.png",
     ]
     predictions = pd.read_csv(settings.artifacts_dir / "test_predictions.csv")
-    assert len(predictions) == metadata["partitions"]["test"]["blocks"]
+    assert len(predictions) == metrics["test_partition"]["blocks"]
+    assert metrics["test_partition"]["first"] >= "2021-03-01"
 
     def unexpected_rescore(*args: object) -> None:
         pytest.fail("Repeated evaluation should reuse the cached test scores")
@@ -280,6 +322,32 @@ def test_sensor_cli_smoke_scores_test_once(
     assert evaluate(settings).model_version == metadata["model_version"]
     with pytest.raises(ValueError, match="differs from the fitted artifact"):
         evaluate(settings.model_copy(update={"seed": 43}))
+
+
+def test_training_never_opens_test_period_files(
+    settings: SensorConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import baulens.data.lumo as lumo
+
+    opened: list[str] = []
+    original = lumo.read_metafile
+
+    def spy(path: Path) -> pd.DataFrame:
+        opened.append(path.name)
+        return original(path)
+
+    monkeypatch.setattr(lumo, "read_metafile", spy)
+    narrow = settings.model_copy(
+        update={"detectors": ["mahalanobis"], "feature_sets": ["accel_strain"], "windows": [1]}
+    )
+    train(narrow)
+    assert opened and all(name < "SHMTS_202103" for name in opened)
+    assert len(opened) == 7
+    # The reference falls back to `accel`, which this grid never builds for selection.
+    opened.clear()
+    result = evaluate(narrow)
+    assert any(name >= "SHMTS_202103" for name in opened)
+    assert result.winner == Candidate("mahalanobis", "accel_strain", 1)
 
 
 @pytest.mark.smoke
