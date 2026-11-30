@@ -32,6 +32,7 @@ from baulens.sensor.protocol import (
 )
 from baulens.sensor.reporting import (
     ExtremeBlocks,
+    Onset,
     PairedDifference,
     TestOutcome,
     WindowCoverage,
@@ -93,7 +94,7 @@ def _evaluate(config: SensorConfig, root: Path) -> SensorEvaluation:
     stream = load_stream(config, include_test=True)
     test_files = test_period_files(config)
     test_counts = partition_counts(stream, ("test",))["test"]
-    scores = _stream_scores(stream, artifact, root / "holdout" / f"{fitted_id}.csv")
+    scores = _stream_scores(stream, artifact, score_cache(root, fitted_id, test_files))
     frame = stream.frame
     test_mask = stream.masks["test"]
     test = frame.loc[test_mask]
@@ -110,16 +111,18 @@ def _evaluate(config: SensorConfig, root: Path) -> SensorEvaluation:
         intervals = bootstrap_detection(
             test, statistic[test_mask], threshold, config.bootstrap_resamples, config.seed
         )
-        outcomes.append(TestOutcome(role, candidate, summary, intervals))
+        onset = episode_onsets(frame, statistic, threshold, candidate.window, summary)
+        outcomes.append(TestOutcome(role, candidate, summary, intervals, onset))
 
     winner_rolled = statistics[artifact.winner.label][0][test_mask]
     reference_rolled = statistics[artifact.reference.label][0][test_mask]
     paired = None
     if artifact.reference != artifact.winner:
-        point, interval = bootstrap_auroc_difference(
+        difference = bootstrap_auroc_difference(
             test, winner_rolled, reference_rolled, config.bootstrap_resamples, config.seed
         )
-        paired = PairedDifference(point, interval)
+        if difference is not None:
+            paired = PairedDifference(*difference)
     coverage = window_coverage(frame, test_mask, artifact.winner.window, outcomes[0].summary)
     extremes = extreme_blocks(
         test,
@@ -168,6 +171,7 @@ def _evaluate(config: SensorConfig, root: Path) -> SensorEvaluation:
                     "candidate": asdict(outcome.candidate),
                     "summary": asdict(outcome.summary),
                     "intervals": {key: list(value) for key, value in outcome.intervals.items()},
+                    "onsets": {name: asdict(value) for name, value in outcome.onsets.items()},
                 }
                 for outcome in outcomes
             ],
@@ -275,20 +279,47 @@ def window_coverage(
     index = pd.DatetimeIndex(frame.index)
     spans = window_spans(index, window)[test_mask]
     nominal = window * BLOCK_SECONDS
-    position = pd.Series(np.arange(len(index)), index=index)
-    onset_other_blocks = {}
-    for episode in summary.episodes:
-        last = int(position[pd.Timestamp(episode.start)])
-        rows = frame["episode"].iloc[max(0, last - window + 1) : last + 1]
-        onset_other_blocks[episode.name] = int((rows != episode.name).sum())
     return WindowCoverage(
         window=window,
         nominal_hours=nominal / 3600,
         test_windows=int(np.isfinite(spans).sum()),
         longer_than_nominal=int((spans > nominal).sum()),
         max_span_hours=float(np.nanmax(spans)) / 3600,
-        onset_other_blocks=onset_other_blocks,
     )
+
+
+def episode_onsets(
+    frame: pd.DataFrame,
+    statistic: np.ndarray,
+    threshold: float,
+    window: int,
+    summary: DetectionSummary,
+) -> dict[str, Onset]:
+    """Per episode: was the alarm already on before it began, and what did the window hold.
+
+    ``already_active`` holds exactly when the first damaged block is alarmed and the
+    preceding usable block's statistic also exceeded the threshold.
+    """
+    position = pd.Series(np.arange(len(frame)), index=frame.index)
+    onsets = {}
+    for episode in summary.episodes:
+        first = int(position[pd.Timestamp(episode.start)])
+        previous = statistic[first - 1] if first > 0 else np.nan
+        rows = frame["episode"].iloc[max(0, first - window + 1) : first + 1]
+        onsets[episode.name] = Onset(
+            already_active=bool(
+                episode.alarm_at_onset and np.isfinite(previous) and previous > threshold
+            ),
+            earlier_blocks=int((rows != episode.name).sum()),
+            window=window,
+        )
+    return onsets
+
+
+def score_cache(root: Path, fitted_id: str, test_files: dict[str, str]) -> Path:
+    """Cache path bound to the fitted artifact and the digest of every test-period file."""
+    listing = "".join(f"{name}:{digest}\n" for name, digest in sorted(test_files.items()))
+    return root / "holdout" / f"{fitted_id}-{sha256(listing.encode()).hexdigest()[:16]}.csv"
 
 
 def data_gaps(index: pd.DatetimeIndex) -> list[tuple[pd.Timestamp, pd.Timestamp]]:

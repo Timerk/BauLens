@@ -255,7 +255,7 @@ def sensor_train(config: SensorConfigOption = DEFAULT_SENSOR_CONFIG) -> None:
 
     try:
         result = train(load_config(config, SensorConfig))
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, ImportError) as error:
         typer.echo(f"Sensor training error: {error}", err=True)
         raise typer.Exit(code=1) from error
     typer.echo(
@@ -273,7 +273,7 @@ def sensor_evaluate(config: SensorConfigOption = DEFAULT_SENSOR_CONFIG) -> None:
 
     try:
         result = evaluate(load_config(config, SensorConfig))
-    except (OSError, ValueError, ArtifactError) as error:
+    except (OSError, ValueError, ArtifactError, ImportError) as error:
         typer.echo(f"Sensor evaluation error: {error}", err=True)
         raise typer.Exit(code=1) from error
     summary = result.test

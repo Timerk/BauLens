@@ -181,18 +181,19 @@ def bootstrap_auroc_difference(
     second: np.ndarray,
     resamples: int,
     seed: int,
-) -> tuple[float, tuple[float, float]]:
+) -> tuple[float, tuple[float, float]] | None:
     """Paired AUROC difference ``first - second`` on the same blocks and the same resamples.
 
     Uses the (UTC day, state) units of :func:`bootstrap_detection`; with the same seed and
-    blocks, both draw identical resamples.
+    blocks, both draw identical resamples. Returns None when the blocks that both statistics
+    cover lack a healthy or a damaged class.
     """
     present = np.isfinite(first) & np.isfinite(second)
     frame, first, second = frame.loc[present], first[present], second[present]
     healthy = (frame["state"] == HEALTHY).to_numpy()
     point = _difference(first, second, np.flatnonzero(healthy), np.flatnonzero(~healthy))
     if point is None:
-        raise ValueError("A paired AUROC needs healthy and damaged blocks")
+        return None
     samples = []
     for drawn in _resampled_units(frame, resamples, seed):
         damaged = [rows for state, rows in drawn.items() if state != HEALTHY]

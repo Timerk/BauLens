@@ -1,4 +1,5 @@
 import json
+import sys
 from pathlib import Path
 
 import h5py  # type: ignore[import-untyped]
@@ -348,6 +349,89 @@ def test_training_never_opens_test_period_files(
     result = evaluate(narrow)
     assert any(name >= "SHMTS_202103" for name in opened)
     assert result.winner == Candidate("mahalanobis", "accel_strain", 1)
+
+    # The report describes the fitted candidates and the observed onset windows.
+    report = narrow.results_path.read_text(encoding="utf-8")
+    assert "EOV-compensated" not in report
+    assert "with the winner's features and window" not in report
+    assert (
+        "The winner is itself a plain Mahalanobis detector, so the pre-registered reference "
+        "is Mahalanobis on `accel` with W=1" in report
+    )
+    assert "mostly blocks from before" not in report
+    metrics = json.loads((narrow.artifacts_dir / "test_metrics.json").read_bytes())
+    predictions = pd.read_csv(
+        narrow.artifacts_dir / "test_predictions.csv", index_col=0, parse_dates=True
+    )
+    winner = metrics["outcomes"][0]
+    for episode in winner["summary"]["episodes"]:
+        onset = winner["onsets"][episode["name"]]
+        assert onset["window"] == 1 and onset["earlier_blocks"] == 0
+        position = predictions.index.get_loc(pd.Timestamp(episode["start"]))
+        if position > 0:
+            previous_alarm = bool(predictions["alarm"].iloc[position - 1])
+            assert onset["already_active"] == (episode["alarm_at_onset"] and previous_alarm)
+
+
+def _narrow(settings: SensorConfig, **update: object) -> SensorConfig:
+    return settings.model_copy(
+        update={"detectors": ["linear_eov"], "feature_sets": ["accel"], "windows": [1], **update}
+    )
+
+
+def test_changed_test_values_with_the_same_timestamps_are_rescored(
+    settings: SensorConfig,
+) -> None:
+    config = _narrow(settings)
+    train(config)
+    evaluate(config)
+    before = pd.read_csv(
+        config.artifacts_dir / "test_predictions.csv", index_col=0, parse_dates=True
+    )
+
+    march = synthetic_blocks(step_minutes=180, seed=42)
+    march = march.loc[(march.index >= "2021-03-01") & (march.index < "2021-04-01")].copy()
+    march["var-accel03y"] *= 1e3
+    write_metafile(config.data_dir / "2021" / "SHMTS_202103_meta_struct.mat", march)
+    evaluate(config)
+    after = pd.read_csv(
+        config.artifacts_dir / "test_predictions.csv", index_col=0, parse_dates=True
+    )
+
+    assert after.index.equals(before.index)
+    assert len(list((config.artifacts_dir / "holdout").glob("*.csv"))) == 2
+    in_march = after.index < pd.Timestamp("2021-04-01")
+    assert (after.loc[in_march, "statistic"] > before.loc[in_march, "statistic"]).all()
+    assert after.loc[in_march, "alarm"].sum() > before.loc[in_march, "alarm"].sum()
+
+
+def test_single_class_test_period_still_reports_false_alarms(settings: SensorConfig) -> None:
+    periods = settings.periods.model_copy(
+        update={"end": pd.Timestamp("2021-03-15").to_pydatetime()}
+    )
+    config = _narrow(settings, periods=periods)
+    train(config)
+    result = evaluate(config)
+    assert result.test.episodes == [] and result.test.healthy_blocks > 0
+    metrics = json.loads((config.artifacts_dir / "test_metrics.json").read_bytes())
+    assert metrics["exploratory_paired_auroc_difference"] is None
+    assert "false_alarm_rate" in metrics["outcomes"][0]["intervals"]
+    report = config.results_path.read_text(encoding="utf-8")
+    assert "contained no damage episode" in report
+    assert "Omitted: the test blocks scored by both detectors" in report
+
+
+def test_missing_h5py_gives_one_clean_cli_error(
+    tmp_path: Path, settings: SensorConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = tmp_path / "sensor.yaml"
+    config.write_text(yaml.safe_dump(settings.model_dump(mode="json")), encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "h5py", None)
+    result = CliRunner().invoke(app, ["sensor", "train", "--config", str(config)])
+    assert result.exit_code == 1
+    assert "uv sync --group sensor" in result.stderr
+    assert "Traceback" not in result.output
+    assert result.stderr.count("\n") == 1
 
 
 @pytest.mark.smoke

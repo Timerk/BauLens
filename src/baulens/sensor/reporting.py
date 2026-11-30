@@ -24,11 +24,21 @@ ADR_PATH = Path("docs/adr/0006-sensor-evaluation-protocol.md")
 
 
 @dataclass(frozen=True)
+class Onset:
+    """How the decision window looked at an episode's first damaged block."""
+
+    already_active: bool
+    earlier_blocks: int
+    window: int
+
+
+@dataclass(frozen=True)
 class TestOutcome:
     role: str
     candidate: Candidate
     summary: DetectionSummary
     intervals: dict[str, tuple[float, float]]
+    onsets: dict[str, Onset]
 
 
 @dataclass(frozen=True)
@@ -59,14 +69,13 @@ class PairedDifference:
 
 @dataclass(frozen=True)
 class WindowCoverage:
-    """Time reached by the block-count window on test, and its content at episode onsets."""
+    """Time reached by the block-count window on test."""
 
     window: int
     nominal_hours: float
     test_windows: int
     longer_than_nominal: int
     max_span_hours: float
-    onset_other_blocks: dict[str, int]
 
 
 def _pct(value: float | None) -> str:
@@ -93,12 +102,85 @@ def _hours(hours: float) -> str:
     return f"{whole} h {minutes:02d} min"
 
 
-def _delay(hours: float | None, at_onset: bool) -> str:
+def _duration(hours: float) -> str:
+    minutes = round(hours * 60)
+    return f"{minutes // 60} h" if minutes % 60 == 0 else f"{minutes} min"
+
+
+WORDS = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+
+
+def _count(number: int) -> str:
+    return WORDS[number] if 0 <= number < len(WORDS) else str(number)
+
+
+def _months(start: pd.Timestamp, end: pd.Timestamp) -> list[pd.Period]:
+    """Calendar months touched by ``[start, end)``."""
+    last = end - pd.Timedelta(microseconds=1)
+    return list(pd.period_range(start.to_period("M"), last.to_period("M"), freq="M"))
+
+
+def _month_span(start: pd.Timestamp, end: pd.Timestamp, joiner: str = " and ") -> str:
+    """E.g. ``January and February 2021`` or, with ``joiner="-"``, ``January-February``."""
+    months = _months(start, end)
+    names = [f"{months[0]:%B}", f"{months[-1]:%B}"] if len(months) > 1 else [f"{months[0]:%B}"]
+    text = joiner.join(names)
+    return text if joiner == "-" else f"{text} {months[-1]:%Y}"
+
+
+def _date_phrase(time: pd.Timestamp) -> str:
+    """A month, with early/mid/late for a cut that falls inside it."""
+    if time.day == 1:
+        return f"{time:%B}"
+    part = "early " if time.day <= 10 else "mid-" if time.day <= 20 else "late "
+    return f"{part}{time:%B}"
+
+
+def _delay(hours: float | None, onset: Onset | None) -> str:
     if hours is None:
         return "no alarm"
-    if at_onset:
+    if onset is not None and onset.already_active:
         return "already active¹"
     return f"{hours:.1f} h" if hours < 48 else f"{hours / 24:.1f} d"
+
+
+def _reference_text(winner: Candidate, reference: Candidate) -> str:
+    if winner == reference:
+        return "The winner is itself the pre-registered reference."
+    if reference == Candidate("mahalanobis", winner.features, winner.window):
+        return (
+            "The reference is the pre-registered plain Mahalanobis detector with the winner's "
+            "features and window, fitted and calibrated the same way. It changes no choice."
+        )
+    return (
+        f"The winner is itself a plain Mahalanobis detector, so the pre-registered reference "
+        f"is Mahalanobis on `{reference.features}` with W={reference.window}, fitted and "
+        "calibrated the same way. It changes no choice."
+    )
+
+
+def _onset_note(winner: TestOutcome, reference: TestOutcome) -> str:
+    """Footnote for "already active", generated from the observed onset windows."""
+    for outcome in (winner, reference):
+        active = [(name, onset) for name, onset in outcome.onsets.items() if onset.already_active]
+        if not active:
+            continue
+        notes = "; ".join(
+            f"{name}: {onset.earlier_blocks} of {onset.window}" for name, onset in active
+        )
+        if all(2 * onset.earlier_blocks > onset.window for _, onset in active):
+            return (
+                "¹ Alarm already active at the first damaged block: the window ending there held "
+                f"mostly blocks from before the episode ({notes} for the {outcome.role}), so this "
+                "is not a detection delay."
+            )
+        return (
+            "¹ Alarm already active at the first damaged block: the statistic already exceeded "
+            "the threshold at the last usable block before the episode, so this is not a "
+            f"detection delay (blocks from before the episode in the onset window: {notes}, for "
+            f"the {outcome.role})."
+        )
+    return "No episode had an alarm already active at its first block."
 
 
 def _link(target: Path, results_path: Path) -> str:
@@ -107,6 +189,13 @@ def _link(target: Path, results_path: Path) -> str:
 
 def _headline(winner: TestOutcome, target: float) -> str:
     test = winner.summary
+    if not test.episodes:
+        return (
+            f"A threshold calibrated for {target:.0%} false alarms flagged "
+            f"**{test.false_alarms:,} of {test.healthy_blocks:,} healthy test blocks** "
+            f"({_pct(test.false_alarm_rate)}{_ci(winner.intervals, 'false_alarm_rate')}). The "
+            "test period contained no damage episode, so detection is not scored."
+        )
     silent = [e for e in test.episodes if e.alarms == 0]
     silent_text = (
         f"{len(silent)} of the {len(test.episodes)} damage episodes never raised an alarm "
@@ -129,12 +218,17 @@ def _reading(
     reference: TestOutcome,
     paired: PairedDifference | None,
     rows: list[dict[str, object]],
-    target: float,
+    config: SensorConfig,
 ) -> list[str]:
     """Plain-language reading of the frozen numbers; every clause is conditional on them."""
     test = winner.summary
+    target = config.false_alarm_target
+    periods = config.periods
+    calibration = _month_span(
+        pd.Timestamp(periods.threshold_start), pd.Timestamp(periods.test_start)
+    ).rsplit(" ", 1)[0]
     sentences = []
-    if (test.mean_detection_rate or 0.0) < 0.5:
+    if test.episodes and (test.mean_detection_rate or 0.0) < 0.5:
         sentences.append("At this operating point the detector is not usable as a damage alarm.")
     if test.auroc is not None:
         sentences.append(
@@ -145,9 +239,9 @@ def _reading(
     if test.false_alarm_rate > 1.5 * target:
         sentences.append(
             f"Healthy test blocks crossed the threshold {test.false_alarm_rate / target:.1f} "
-            "times as often as calibrated on January and February."
+            f"times as often as calibrated on {calibration}."
         )
-    if paired is not None:
+    if paired is not None and test.episodes:
         low, high = paired.interval
         verdict = (
             "ranked damaged blocks slightly better"
@@ -159,8 +253,11 @@ def _reading(
         detection_gap = (test.mean_detection_rate or 0.0) - (
             reference.summary.mean_detection_rate or 0.0
         )
+        subject = (
+            "EOV-compensated winner" if winner.candidate.detector != "mahalanobis" else "winner"
+        )
         sentences.append(
-            f"In an exploratory paired comparison on the same blocks, the EOV-compensated winner "
+            f"In an exploratory paired comparison on the same blocks, the {subject} "
             f"{verdict} than the plain Mahalanobis reference (AUROC difference "
             f"{_signed(paired.point)} [{_signed(low)}, {_signed(high)}], conditional on these "
             f"{len(test.episodes)} episodes), while its episode-averaged detection rate was "
@@ -179,8 +276,9 @@ def _reading(
             sentences.append(
                 f"The learned MLP EOV detector did worst in selection (best validation AUROC "
                 f"{best['mlp_eov']:.2f}, against {max(others.values()):.2f}). It was fitted on "
-                "blocks from August to mid-October only and likely extrapolated poorly to colder "
-                "validation weather."
+                f"blocks from {_date_phrase(pd.Timestamp(periods.start))} to "
+                f"{_date_phrase(pd.Timestamp(periods.selection_fit_end))} only and likely "
+                "extrapolated poorly to colder validation weather."
             )
     return sentences
 
@@ -206,9 +304,10 @@ def _extreme_bullet(extremes: ExtremeBlocks | None) -> list[str]:
 def _window_bullet(coverage: WindowCoverage) -> str:
     return (
         f"- **Block-count window.** The decision window holds the last {coverage.window} usable "
-        f"blocks, nominally {coverage.nominal_hours:.0f} h. Dropped blocks and data gaps stretch "
-        f"it: {coverage.longer_than_nominal} of {coverage.test_windows} test windows spanned more "
-        f"than {coverage.nominal_hours:.0f} h, at most {_hours(coverage.max_span_hours)}. Gaps "
+        f"blocks, nominally {_duration(coverage.nominal_hours)}. Dropped blocks and data gaps "
+        f"stretch it: {coverage.longer_than_nominal} of {coverage.test_windows} test windows "
+        f"spanned more than {_duration(coverage.nominal_hours)}, at most "
+        f"{_hours(coverage.max_span_hours)}. Gaps "
         "longer than 1 h are marked in the timeline."
     )
 
@@ -241,13 +340,25 @@ def render_results(
     test_start = pd.Timestamp(config.periods.test_start)
     test_last = pd.Timestamp(config.periods.end) - pd.Timedelta(days=1)
     validation_episodes = [str(name) for name in partitions["selection_validation"]["episodes"]]  # type: ignore[attr-defined]
+    calibration_months = _month_span(
+        pd.Timestamp(config.periods.threshold_start), pd.Timestamp(config.periods.test_start)
+    )
+    calibration_range = _month_span(
+        pd.Timestamp(config.periods.threshold_start), pd.Timestamp(config.periods.test_start), "-"
+    )
+    levels = [name.split(",")[0] for name in validation_episodes]
+    selection_damage = (
+        f"selection used only all-bracing damage ({', '.join(levels)})"
+        if validation_episodes and all("3/3 bracings" in name for name in validation_episodes)
+        else f"selection used {'; '.join(validation_episodes) or 'no damage episode'}"
+    )
 
     lines = [
         "# Sensor time series: damage detection on the LUMO lattice tower",
         "",
         _headline(winner, target),
         "",
-        " ".join(_reading(winner, reference, paired, rows, target)),
+        " ".join(_reading(winner, reference, paired, rows, config)),
         "",
         f"The detector is **{winner.candidate.label}** (`{metadata['model_version']}`), selected "
         f"on validation data from one tower and frozen before the test period ({test_start:%B %Y} "
@@ -300,7 +411,7 @@ def render_results(
         "labels never set a threshold.",
         "- **Selection.** Highest mean detection rate over the validation damage episodes at "
         "the validation-healthy threshold. The winner was refitted on the final fit and its "
-        "threshold set on January and February 2021.",
+        f"threshold set on {calibration_months}.",
         f"- **Uncertainty.** 95% percentile intervals from {config.bootstrap_resamples} "
         "bootstrap resamples of (UTC day, state) units within each state, threshold fixed.",
         f"- **Protocol history.** The [ADR history]({adr}#history) states what Git records: the "
@@ -314,13 +425,14 @@ def render_results(
         "- **One structure, one year.** Results describe this tower and these damage scenarios "
         "(bracing removal). They do not transfer to bridges, buildings or concrete members.",
         "- **Few damage episodes.** The test has "
-        f"{len(test.episodes)} episodes and validation two; each is one contiguous period, so "
+        f"{len(test.episodes)} episodes and validation {_count(len(validation_episodes))}; each "
+        "is one contiguous period, so "
         "detection rates are dominated by the weather in those weeks.",
         "- **Statistics, not signals.** Ten-minute variances lose frequency content. Methods "
         "based on natural frequencies or mode shapes from the raw data are likely more "
         "sensitive, especially to single-bracing damage.",
         "- **Optimistic intervals.** Neighbouring days share weather, so day units are not "
-        "independent; selection used only all-bracing damage (DAM6, DAM4).",
+        f"independent; {selection_damage}.",
         "- **Labels are taken as given.** State codes come from the dataset's metafiles; "
         "blocks around interventions may be mislabelled by minutes.",
         "- **Wind and air temperature are unmeasured covariates here** (the meteorological "
@@ -364,12 +476,7 @@ def render_results(
         "",
         "## Test results (reported frozen run, scored once)",
         "",
-        (
-            "The reference is the pre-registered plain Mahalanobis detector with the winner's "
-            "features and window, fitted and calibrated the same way. It changes no choice."
-            if not same
-            else "The winner is itself the pre-registered reference."
-        ),
+        _reference_text(winner.candidate, reference.candidate),
         "",
         "| Metric | "
         + " | ".join(f"{o.role.capitalize()}: {o.candidate.label}" for o in outcomes)
@@ -408,27 +515,23 @@ def render_results(
             f"{_pct(ours.detection_rate)}{_ci(winner.intervals, key)} | "
             f"{_pct(theirs.detection_rate)}{_ci(reference.intervals, key)} | "
             f"{_num(ours.auroc)} / {_num(theirs.auroc)} | "
-            f"{_delay(ours.delay_hours, ours.alarm_at_onset)} / "
-            f"{_delay(theirs.delay_hours, theirs.alarm_at_onset)} |"
+            f"{_delay(ours.delay_hours, winner.onsets.get(ours.name))} / "
+            f"{_delay(theirs.delay_hours, reference.onsets.get(theirs.name))} |"
         )
-    onset_notes = [
-        f"{e.name}: {coverage.onset_other_blocks.get(e.name, 0)} of {coverage.window}"
-        for e in winner.summary.episodes
-        if e.alarm_at_onset
-    ]
+    lines += ["", _onset_note(winner, reference)]
     lines += [
-        "",
-        (
-            "¹ Alarm already active at the first damaged block: the window ending there held "
-            f"mostly blocks from before the episode ({'; '.join(onset_notes)} for the winner), "
-            "so this is not a detection delay."
-            if onset_notes
-            else "No episode had an alarm already active at its first block."
-        ),
         "A first alarm can also be a false alarm that happens to fall inside the episode; read "
         "it together with the detection rate and the false-alarm rate.",
         "",
     ]
+    if paired is None and not same:
+        lines += [
+            "### Paired comparison with the reference (exploratory)",
+            "",
+            "Omitted: the test blocks scored by both detectors do not contain both healthy and "
+            "damaged blocks, so no AUROC difference is defined.",
+            "",
+        ]
     if paired is not None:
         low, high = paired.interval
         lines += [
@@ -447,7 +550,7 @@ def render_results(
         "",
         "Added after selection, before the reported test run ([ADR 0006 addendum]("
         f"{adr}#addendum-2026-11-30-after-selection-and-before-any-test-scoring)). "
-        "Thresholds are quantiles of the same January-February calibration blocks. These rows "
+        f"Thresholds are quantiles of the same {calibration_range} calibration blocks. These rows "
         "change neither the winner nor the decision rule.",
         "",
         "| Budget | Threshold | Test false alarms | Mean detection | "
@@ -470,8 +573,8 @@ def render_results(
         f"{1 - config.leakage_fit_fraction:.0%} ({leakage['random_holdout_blocks']} blocks). That "
         f"threshold ({leakage['random_threshold']:.2f}) would have raised alarms on "
         f"**{leakage['later_false_alarm_rate_at_random_threshold']:.1%}** of the "
-        f"{leakage['later_blocks']} healthy January-February blocks. The chronological threshold "
-        f"is {leakage['chronological_threshold']:.2f}.",
+        f"{leakage['later_blocks']} healthy {calibration_range} blocks. The chronological "
+        f"threshold is {leakage['chronological_threshold']:.2f}.",
         "",
         "This is the outcome of an intentionally interleaved procedure, not a clean isolation of "
         "split design. "
