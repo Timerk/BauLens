@@ -221,10 +221,9 @@ fixtures, synthetic images and mocked HTTP and run offline on CPU. See the
   from validation data and interval widths from calibration data. Results include leakage
   comparisons, exploratory runs and negative findings.
 
-**AI-assisted development under review.** Tim Berk directed the project. He chose the
-problems, set the scope and milestones, made the project decisions and approved the merges.
-AI coding agents wrote the implementation. The milestone pull requests document review rounds
-and follow-up changes, for example [strength #9](https://github.com/Timerk/BauLens/pull/9) and
+**AI-assisted development under review.** BauLens was built with AI coding agents. The
+milestone pull requests document review rounds and follow-up changes, for example
+[strength #9](https://github.com/Timerk/BauLens/pull/9) and
 [cracks #10](https://github.com/Timerk/BauLens/pull/10).
 
 ## What this repository demonstrates
