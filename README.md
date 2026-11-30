@@ -15,7 +15,7 @@ Machine-learning support for construction-material inspection, built as a portfo
 Everything runs on a CPU, behind one FastAPI service and a Streamlit dashboard, shipped with
 Docker Compose.
 
-**Demo:** a [1:48 recorded walkthrough](https://github.com/Timerk/BauLens/releases/download/v0.1.0/baulens-walkthrough.mp4)
+**Demo:** a [1:28 recorded walkthrough](https://github.com/Timerk/BauLens/releases/download/v0.1.0/baulens-walkthrough.mp4)
 of the dashboard ([step by step](docs/walkthrough.md)). The trained models are on the
 [v0.1.0 release](https://github.com/Timerk/BauLens/releases/tag/v0.1.0).
 
