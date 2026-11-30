@@ -8,7 +8,6 @@ requires-python = ">=3.12,<3.14"
 dependencies = [
     "fastapi>=0.115",
     "filelock>=3.16",
-    "h5py>=3.12",
     "httpx>=0.28",
     "lightgbm>=4.6",
     "matplotlib>=3.9",
@@ -40,6 +39,8 @@ dependencies = [
 baulens = "baulens.cli:app"
 
 [dependency-groups]
+# Reads the LUMO MATLAB 7.3 metafiles; installed by default, excluded from the API image.
+sensor = ["h5py>=3.12"]
 dev = [
     "ipykernel>=6.29",
     "jupyter>=1.1",
@@ -58,6 +59,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.uv]
+default-groups = ["dev", "sensor"]
 required-environments = [
     "sys_platform == 'linux' and platform_machine == 'x86_64'",
     "sys_platform == 'win32' and platform_machine == 'AMD64'",

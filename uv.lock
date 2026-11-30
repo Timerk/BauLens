@@ -209,10 +209,10 @@ wheels = [
 name = "baulens"
 version = "0.1.0"
 source = { editable = "." }
+default-groups = ["dev", "sensor"]
 dependencies = [
     { name = "fastapi" },
     { name = "filelock" },
-    { name = "h5py" },
     { name = "httpx" },
     { name = "lightgbm" },
     { name = "matplotlib" },
@@ -255,12 +255,14 @@ dev = [
     { name = "ruff" },
     { name = "types-pyyaml" },
 ]
+sensor = [
+    { name = "h5py" },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "filelock", specifier = ">=3.16" },
-    { name = "h5py", specifier = ">=3.12" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "lightgbm", specifier = ">=4.6" },
     { name = "matplotlib", specifier = ">=3.9" },
@@ -303,6 +305,7 @@ dev = [
     { name = "ruff", specifier = ">=0.11.5" },
     { name = "types-pyyaml", specifier = ">=6.0.12" },
 ]
+sensor = [{ name = "h5py", specifier = ">=3.12" }]
 
 [[package]]
 name = "beautifulsoup4"
