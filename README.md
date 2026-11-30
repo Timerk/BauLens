@@ -3,21 +3,26 @@
 [![CI](https://github.com/Timerk/BauLens/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Timerk/BauLens/actions/workflows/ci.yml)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
-## Kurzfassung
+Machine-learning support for construction-material inspection: concrete strength, crack
+detection and German inspection-report drafts, evaluated on public data. English details follow
+the German summary.
 
-Bei der Prüfung von Beton kommt es darauf an, Messdaten und Oberflächenbilder auszuwerten
-und die Befunde nachvollziehbar festzuhalten. BauLens schätzt die Druckfestigkeit anhand
-der Betonrezeptur und gibt ein Prognoseintervall an. Ein Bildmodell klassifiziert Ausschnitte
-von Betonoberflächen und zeigt mit Grad-CAM, auf welche Bildbereiche es reagiert. Das
-Berichtsmodul erstellt deutschsprachige Prüfberichtsentwürfe und übernimmt Zahlen und
-Befunde direkt aus den Eingabedaten. Auf den jeweiligen Testdaten lag der mittlere absolute
-Fehler der Festigkeitsprognose bei **3.83 MPa**, der F1-Wert der Rissklassifikation bei
-**0.9990**. Für die Demo zuerst die [trainierten Modelle laden](#getting-the-trained-models),
-dann `docker compose --profile demo up --build` ausführen und [das Dashboard](http://localhost:8501) öffnen.
+## Kurzfassung
 
 [Demo-Video (1:28)](https://github.com/Timerk/BauLens/releases/download/v0.1.0/baulens-walkthrough.mp4) · [Schritt-für-Schritt-Anleitung](docs/walkthrough.md)
 
-![Rissanalyse im Dashboard mit Klassifikationsschwelle, Originalbild und Grad-CAM](docs/figures/dashboard/cracks.png)
+Bei der Prüfung von Beton kommt es darauf an, Messdaten und Oberflächenbilder auszuwerten
+und die Befunde nachvollziehbar festzuhalten. BauLens schätzt die Druckfestigkeit anhand
+der Betonrezeptur und des Prüfalters und gibt ein Prognoseintervall an. Ein Bildmodell klassifiziert Ausschnitte
+von Betonoberflächen und zeigt mit Grad-CAM, auf welche Bildbereiche es reagiert. Das
+Berichtsmodul erstellt deutschsprachige Prüfberichtsentwürfe und übernimmt Zahlen und
+Befunde direkt aus den Eingabedaten. Auf den jeweiligen Testdaten lag der mittlere absolute
+Fehler der Festigkeitsprognose bei **3,83 MPa**, der F1-Wert der Rissklassifikation bei
+**0,9990**. Dieser Wert stammt aus einem einheitlichen öffentlichen Datensatz und belegt keine
+Eignung auf der Baustelle. Alle Daten sind öffentlich; ein Test mit Labor- oder Baustellendaten
+steht noch aus. Wie die Demo startet, steht unter [How to run](#how-to-run).
+
+![Rissanalyse im Dashboard mit Klassifikationsschwelle, Originalbild und Grad-CAM](docs/figures/dashboard/cracks_overview.png)
 
 ## Architecture
 
@@ -44,7 +49,9 @@ because the outcome-stratified test split leaves exchangeability with the calibr
 unestablished.
 
 Random-row cross-validation gave an MAE 1.09 MPa lower than grouped cross-validation, with
-74.9 % of validation rows sharing a mix design with a fitting row. The
+74.9 % of validation rows sharing a mix design with a fitting row. The model underpredicted in
+the 60+ MPa slice, where MAE was 7.24 MPa across 11 measurements from 4 mixes. At ages 1–7
+days, MAE was 4.59 MPa and coverage was 91.1 %. The
 [strength results](docs/results/strength.md) detail the split comparison, error by age and
 strength, and feature attributions. The [model card](docs/model_cards/strength.md) covers
 intended use and input constraints.
@@ -57,6 +64,11 @@ partitions, but patches from the same source photo can span them. In a synthetic
 probe (contrast × 0.3), recall dropped to 0.841. Median batch-one inference on the laptop CPU
 took 6.3 ms with ONNX Runtime and 20.0 ms with PyTorch.
 
+Training and test patches can share source photos, so the benchmark score may be optimistic.
+Field performance remains untested. Full-resolution models trained later are exploratory: each
+was evaluated once on the same test split, the clean F1 intervals overlap, and the default was
+not changed.
+
 The [crack results](docs/results/cracks.md) include the corruption probe, Grad-CAM examples,
 ONNX parity checks and exploratory full-resolution models. The
 [model card](docs/model_cards/cracks.md) describes the published default and its intended use.
@@ -66,8 +78,8 @@ ONNX parity checks and exploratory full-resolution models. The
 The report pipeline uses a fail-closed checker for optional LLM prose. The evaluation measured
 how often small local models passed it on 28 synthetic cases (CPU, Ollama 0.40.18).
 
-The checker rejects numerals outright, including invented values and real values attached to
-the wrong finding. A fixed German lexicon also flags restated findings and comparisons. Code
+The checker rejects any draft containing a detected numeral, even when the value is correct.
+A fixed German lexicon also flags some restated findings and comparisons. Code
 renders all numbers, comparisons and decisions from the inputs. A local model can fill only
 the assessment, limitations and recommendations. A draft that fails the check gets one
 corrective retry, then falls back to the template narrative if it still fails.
@@ -98,9 +110,10 @@ examples of accepted and rejected drafts, and how to reproduce the evaluation.
 - **Scope of predictions.** The strength interval describes model uncertainty on this data.
   Characteristic strength and design values require their own procedures. The crack model
   classifies patches, and Grad-CAM provides only coarse localisation. Crack dimensions and
-  causes are outside scope. The F1-optimal threshold was chosen for benchmark evaluation.
-- **Scope of narrative checks.** The German lexicon missed restatements phrased using
-  synonyms. Passing the check gives no assurance that the prose is true or its recommendations
+  causes are outside scope. The threshold maximises validation F1. Screening requires a recall target and
+  representative data.
+- **Scope of narrative checks.** In the recorded run, three restated findings passed the
+  German lexicon because they used synonyms outside it. Passing the check gives no assurance that the prose is true or its recommendations
   are suitable. The free-text baseline has known false negatives and is unavailable through
   the API. The local-model evaluation used synthetic cases on a laptop CPU.
 
@@ -146,7 +159,7 @@ repository root, except for the dashboard command, which runs from `apps/dashboa
 | `make data` | `baulens data download all` |
 | `make strength` | `baulens strength train`, `baulens strength evaluate` |
 | `make cracks` | `baulens cracks train`, `baulens cracks evaluate`, `baulens cracks export`, `baulens cracks benchmark` |
-| `make report` | `baulens report compare` (requires Ollama for live calls) |
+| `make report` | `baulens report compare` (runs live by default and requires Ollama) |
 | `make api` | `baulens api serve` |
 | `make dashboard` | `streamlit run app.py` (from `apps/dashboard`) |
 
@@ -209,9 +222,10 @@ fixtures, synthetic images and mocked HTTP and run offline on CPU. See the
   comparisons, exploratory runs and negative findings.
 
 **AI-assisted development under review.** Tim Berk directed the project. He chose the
-problems and scope, set the milestones, made the project decisions and approved every merge.
-AI coding agents wrote the implementation. Every PR went through
-[review rounds visible on GitHub](https://github.com/Timerk/BauLens/pulls?q=is%3Apr).
+problems, set the scope and milestones, made the project decisions and approved the merges.
+AI coding agents wrote the implementation. The milestone pull requests document review rounds
+and follow-up changes, for example [strength #9](https://github.com/Timerk/BauLens/pull/9) and
+[cracks #10](https://github.com/Timerk/BauLens/pull/10).
 
 ## What this repository demonstrates
 
