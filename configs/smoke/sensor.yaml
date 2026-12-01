@@ -1,0 +1,19 @@
+# Miniature run on synthetic LUMO-like metafiles; tests point data_dir at the generated fixture.
+seed: 42
+data_dir: artifacts/sensor/smoke/data
+artifacts_dir: artifacts/sensor/smoke
+periods:
+  start: 2020-08-01T00:00:00
+  selection_fit_end: 2020-10-13T00:00:00
+  threshold_start: 2021-01-01T00:00:00
+  test_start: 2021-03-01T00:00:00
+  end: 2021-08-01T00:00:00
+detectors: [mahalanobis, linear_eov, mlp_eov]
+feature_sets: [accel, accel_strain]
+windows: [1, 3]
+mlp_hidden: [8]
+mlp_max_iter: 50
+bootstrap_resamples: 200
+threads: 1
+results_path: artifacts/sensor/smoke/results.md
+figures_dir: artifacts/sensor/smoke/figures

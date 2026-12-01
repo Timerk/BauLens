@@ -1,4 +1,4 @@
-"""Download and verify the official dataset archives."""
+"""Download and verify the official dataset archives and pinned files."""
 
 import hashlib
 import json
@@ -6,7 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated, Literal
@@ -14,7 +14,15 @@ from zipfile import BadZipFile, ZipFile
 
 import httpx
 from filelock import FileLock, Timeout
-from pydantic import BaseModel, ConfigDict, HttpUrl, PositiveInt, RootModel, StringConstraints
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    PositiveInt,
+    RootModel,
+    StringConstraints,
+)
 from rich.console import Console
 from rich.progress import DownloadColumn, Progress, TransferSpeedColumn
 from yaml import YAMLError
@@ -22,8 +30,12 @@ from yaml import YAMLError
 from baulens.config import load_config
 from baulens.paths import CONFIG_DIR, RAW_DATA_DIR
 
-type DatasetName = Literal["concrete", "cracks"]
+type DatasetName = Literal["concrete", "cracks", "lumo"]
 type Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+# POSIX relative path whose segments cannot be "." or "..".
+type RelativePath = Annotated[
+    str, StringConstraints(pattern=r"^[A-Za-z0-9_-][\w.-]*(/[A-Za-z0-9_-][\w.-]*)*$")
+]
 MANIFEST_PATH = CONFIG_DIR / "datasets.yaml"
 DOWNLOAD_TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 EXTRACTION_MANIFEST = ".baulens-extraction.json"
@@ -39,7 +51,16 @@ class DatasetSpec(BaseModel):
     jpeg_counts: dict[str, PositiveInt] = {}
 
 
-class DatasetManifest(RootModel[dict[DatasetName, DatasetSpec]]):
+class FileSetSpec(BaseModel):
+    """Individual files below one base URL, each pinned by SHA-256 and stored unchanged."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    base_url: HttpUrl
+    files: dict[RelativePath, Sha256] = Field(min_length=1)
+
+
+class DatasetManifest(RootModel[dict[DatasetName, DatasetSpec | FileSetSpec]]):
     """Archive sources and the expected layout of each dataset."""
 
 
@@ -67,6 +88,10 @@ def download_dataset(
     try:
         spec = load_config(manifest_path, DatasetManifest).root[name]
         archive_dir.mkdir(parents=True, exist_ok=True)
+        if isinstance(spec, FileSetSpec):
+            with FileLock(archive_dir / f".{name}.lock", timeout=300):
+                _download_files(spec, destination, client, console)
+            return destination
         archive = archive_dir / spec.filename
         with FileLock(archive_dir / f".{name}.lock", timeout=300):
             if archive.exists():
@@ -101,17 +126,43 @@ def download_dataset(
 def _download_archive(
     spec: DatasetSpec, archive: Path, client: httpx.Client | None, console: Console | None
 ) -> None:
+    with _connection(client) as http:
+        _fetch(str(spec.url), archive, spec.sha256, http, console)
+
+
+def _download_files(
+    spec: FileSetSpec, destination: Path, client: httpx.Client | None, console: Console | None
+) -> None:
+    """Fetch missing files of a file set; a present file must already match its pin."""
+    base = str(spec.base_url).rstrip("/")
+    with _connection(client) as http:
+        for relative, expected in spec.files.items():
+            target = destination / relative
+            if target.exists():
+                if not verify_checksum(target, expected):
+                    raise DatasetError(f"SHA-256 mismatch for {target}. Move it aside and retry.")
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            _fetch(f"{base}/{relative}", target, expected, http, console)
     if console is not None:
-        console.print(f"Downloading {archive.name}.", markup=False)
-    connection = nullcontext(client) if client is not None else httpx.Client()
-    with TemporaryDirectory(prefix=".download-", dir=archive.parent) as temp_dir:
-        partial = Path(temp_dir) / archive.name
+        console.print(f"{destination.name}: {len(spec.files)} verified files.", markup=False)
+
+
+def _connection(client: httpx.Client | None) -> AbstractContextManager[httpx.Client]:
+    return nullcontext(client) if client is not None else httpx.Client()
+
+
+def _fetch(
+    url: str, target: Path, expected_sha256: str, http: httpx.Client, console: Console | None
+) -> None:
+    """Stream ``url`` into a temporary file next to ``target`` and move it there if verified."""
+    if console is not None:
+        console.print(f"Downloading {target.name}.", markup=False)
+    with TemporaryDirectory(prefix=".download-", dir=target.parent) as temp_dir:
+        partial = Path(temp_dir) / target.name
         with (
-            connection as http,
-            http.stream(
-                "GET", str(spec.url), follow_redirects=True, timeout=DOWNLOAD_TIMEOUT
-            ) as response,
-            partial.open("wb") as target,
+            http.stream("GET", url, follow_redirects=True, timeout=DOWNLOAD_TIMEOUT) as response,
+            partial.open("wb") as output,
             Progress(
                 *Progress.get_default_columns(),
                 DownloadColumn(),
@@ -122,13 +173,13 @@ def _download_archive(
         ):
             response.raise_for_status()
             length = response.headers.get("Content-Length")
-            task = progress.add_task(archive.name, total=int(length) if length else None)
+            task = progress.add_task(target.name, total=int(length) if length else None)
             for chunk in response.iter_bytes(chunk_size=1024 * 1024):
-                target.write(chunk)
+                output.write(chunk)
                 progress.advance(task, len(chunk))
-        if not verify_checksum(partial, spec.sha256):
-            raise DatasetError(f"SHA-256 mismatch for the download of {archive.name}.")
-        partial.replace(archive)
+        if not verify_checksum(partial, expected_sha256):
+            raise DatasetError(f"SHA-256 mismatch for the download of {target.name}.")
+        partial.replace(target)
 
 
 def _valid_extraction(destination: Path, spec: DatasetSpec) -> bool:

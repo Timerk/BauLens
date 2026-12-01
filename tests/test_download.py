@@ -140,3 +140,60 @@ def test_download_repairs_damaged_file_not_listed_in_manifest(
         download_dataset("concrete", raw_dir=raw_dir, manifest_path=manifest, client=client)
 
     assert image.read_bytes() == b"jpeg bytes"
+
+
+def _file_set_manifest(tmp_path: Path, files: dict[str, bytes]) -> Path:
+    manifest = tmp_path / "datasets.yaml"
+    manifest.write_text(
+        yaml.safe_dump(
+            {
+                "lumo": {
+                    "base_url": "https://example.test/lumo/structural_data",
+                    "files": {name: sha256(content).hexdigest() for name, content in files.items()},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    return manifest
+
+
+def test_file_set_downloads_each_pinned_file_once(tmp_path: Path) -> None:
+    files = {"2020/a.mat": b"august", "2021/b.mat": b"january"}
+    manifest = _file_set_manifest(tmp_path, files)
+    requested: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requested.append(request.url.path)
+        name = request.url.path.removeprefix("/lumo/structural_data/")
+        return httpx.Response(200, content=files[name])
+
+    raw_dir = tmp_path / "raw"
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        directory = download_dataset("lumo", raw_dir=raw_dir, manifest_path=manifest, client=client)
+        download_dataset("lumo", raw_dir=raw_dir, manifest_path=manifest, client=client)
+
+    assert requested == ["/lumo/structural_data/2020/a.mat", "/lumo/structural_data/2021/b.mat"]
+    assert (directory / "2021" / "b.mat").read_bytes() == b"january"
+    (directory / "2020" / "a.mat").write_bytes(b"edited")
+    with (
+        httpx.Client(transport=httpx.MockTransport(respond)) as client,
+        pytest.raises(DatasetError, match="SHA-256 mismatch"),
+    ):
+        download_dataset("lumo", raw_dir=raw_dir, manifest_path=manifest, client=client)
+
+
+def test_file_set_rejects_a_wrong_download_and_unsafe_paths(tmp_path: Path) -> None:
+    manifest = _file_set_manifest(tmp_path, {"a.mat": b"expected"})
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, content=b"other"))
+    raw_dir = tmp_path / "raw"
+    with (
+        httpx.Client(transport=transport) as client,
+        pytest.raises(DatasetError, match="SHA-256 mismatch"),
+    ):
+        download_dataset("lumo", raw_dir=raw_dir, manifest_path=manifest, client=client)
+    assert not (raw_dir / "lumo" / "a.mat").exists()
+
+    unsafe = _file_set_manifest(tmp_path, {"../escape.mat": b"x"})
+    with pytest.raises(DatasetError):
+        download_dataset("lumo", raw_dir=raw_dir, manifest_path=unsafe)

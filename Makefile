@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := all
-.PHONY: setup lint typecheck test smoke data strength cracks report api dashboard demo all
+.PHONY: setup lint typecheck test smoke data strength cracks sensor report api dashboard demo all
 
 UV ?= uv
 RUN := $(UV) run --locked
@@ -35,6 +35,10 @@ cracks:
 	$(RUN) baulens cracks evaluate
 	$(RUN) baulens cracks export
 	$(RUN) baulens cracks benchmark
+
+sensor:
+	$(RUN) baulens sensor train
+	$(RUN) baulens sensor evaluate
 
 report:
 	$(RUN) baulens report compare

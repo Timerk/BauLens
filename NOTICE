@@ -19,3 +19,14 @@ BauLens fetches the original archive on demand. The four example images in
 apps/dashboard/examples/ are unmodified copies of Positive/16450_1.jpg,
 Positive/06611.jpg, Negative/00346.jpg and Negative/16584.jpg from this dataset;
 only the file names were changed.
+
+LUMO - Leibniz University Test Structure for Monitoring [Dataset], Stefan Wernitz,
+Benedikt Hofmeister, Clemens Jonscher, Tanja Grießmann and Raimund Rolfes (2021), LUIS,
+Leibniz University Hannover. https://doi.org/10.25835/0027803
+Licensed under CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/).
+General description: S. Wernitz et al. (2022), A New Open-Database Benchmark Structure
+for Vibration-Based Structural Health Monitoring, Structural Control and Health
+Monitoring 29(11), e3077, https://doi.org/10.1002/stc.3077.
+BauLens fetches the 12 monthly structural metafiles on demand and does not redistribute
+them. Figures and results in docs/results/sensor.md and docs/figures/sensor/ are derived
+from these files.
