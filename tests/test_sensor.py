@@ -474,6 +474,26 @@ def test_missing_h5py_gives_one_clean_cli_error(
     assert result.stderr.count("\n") == 1
 
 
+def test_sensor_train_reports_malformed_generation_pointer(
+    tmp_path: Path, settings: SensorConfig
+) -> None:
+    settings = _narrow(settings)
+    config = tmp_path / "sensor.yaml"
+    config.write_text(yaml.safe_dump(settings.model_dump(mode="json")), encoding="utf-8")
+    pointer = settings.artifacts_dir / "model" / "current.json"
+    pointer.parent.mkdir(parents=True)
+    pointer.write_bytes(b"{")
+
+    result = CliRunner().invoke(app, ["sensor", "train", "--config", str(config)])
+
+    assert result.exit_code == 1
+    assert result.stderr.splitlines() == [
+        f"Sensor training error: unreadable generation pointer in {pointer.resolve()}"
+    ]
+    assert "Traceback" not in result.output
+    assert pointer.read_bytes() == b"{"
+
+
 @pytest.mark.smoke
 def test_sensor_train_refuses_missing_data(tmp_path: Path) -> None:
     config = load_config(SMOKE_CONFIG, SensorConfig).model_copy(

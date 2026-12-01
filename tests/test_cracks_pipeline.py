@@ -5,6 +5,7 @@ import io
 import json
 import shutil
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -63,6 +64,34 @@ def smoke_run(tmp_path_factory: pytest.TempPathFactory) -> SmokeRun:
         assert result.exit_code == 0, (command, result.output, result.exception)
         outputs[command] = json.loads(result.stdout[result.stdout.index("{") :])
     return SmokeRun(load_config(config_path, CracksConfig), config_path, data_dir, outputs)
+
+
+def test_cracks_train_reports_linked_generations(
+    tmp_path: Path, tiny_crack_images: Path, link_directory: Callable[[Path, Path], None]
+) -> None:
+    settings = load_config(Path("configs/smoke/cracks.yaml"), CracksConfig).model_copy(
+        update={"data_dir": tiny_crack_images, "artifacts_dir": tmp_path / "artifacts"}
+    )
+    config = tmp_path / "cracks.yaml"
+    config.write_text(yaml.safe_dump(settings.model_dump(mode="json")), encoding="utf-8")
+    model_dir = settings.artifacts_dir / "model"
+    model_dir.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link_directory(model_dir / "generations", outside)
+
+    result = runner.invoke(app, ["cracks", "train", "--config", str(config)])
+
+    assert result.exit_code == 1
+    errors = [
+        line for line in result.stderr.splitlines() if line.startswith("Cracks training error")
+    ]
+    assert errors == [
+        f"Cracks training error: unsafe generations directory {model_dir.resolve() / 'generations'}"
+    ]
+    assert "Traceback" not in result.output
+    assert not list(outside.iterdir())
+    assert not (model_dir / "current.json").exists()
 
 
 @pytest.mark.smoke

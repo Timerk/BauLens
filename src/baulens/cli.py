@@ -122,7 +122,7 @@ def strength_evaluate(
 
     try:
         result = evaluate(load_config(config, StrengthConfig))
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, ArtifactError) as error:
         typer.echo(f"Strength evaluation error: {error}", err=True)
         raise typer.Exit(code=1) from error
     typer.echo(
@@ -147,7 +147,7 @@ def strength_predict(
         mix = ConcreteMix.model_validate_json(mix_json.read_text(encoding="utf-8"))
         predictor = StrengthPredictor.load(project_path(settings.artifacts_dir) / "model")
         result = predictor.predict(mix)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, ArtifactError) as error:
         typer.echo(f"Strength prediction error: {error}", err=True)
         raise typer.Exit(code=1) from error
     typer.echo(result.model_dump_json(indent=2))
@@ -183,7 +183,12 @@ def cracks_train(config: CracksConfigOption = DEFAULT_CRACKS_CONFIG) -> None:
     """Train a concrete crack classifier."""
     from baulens.cracks.train import train
 
-    _echo_json(asdict(train(_cracks_config(config))))
+    try:
+        result = train(_cracks_config(config))
+    except ArtifactError as error:
+        typer.echo(f"Cracks training error: {error}", err=True)
+        raise typer.Exit(code=1) from error
+    _echo_json(asdict(result))
 
 
 @cracks_app.command("evaluate")
@@ -227,7 +232,7 @@ def cracks_migrate(config: CracksConfigOption = DEFAULT_CRACKS_CONFIG) -> None:
 
     try:
         record = migrate_legacy(_cracks_config(config))
-    except (LegacyMigrationError, TrainingDataMismatchError) as error:
+    except (LegacyMigrationError, TrainingDataMismatchError, ArtifactError) as error:
         typer.echo(f"Migration refused: {error}", err=True)
         raise typer.Exit(code=1) from error
     _echo_json(record)
@@ -260,7 +265,7 @@ def sensor_train(config: SensorConfigOption = DEFAULT_SENSOR_CONFIG) -> None:
 
     try:
         result = train(load_config(config, SensorConfig))
-    except (OSError, ValueError, ImportError) as error:
+    except (OSError, ValueError, ArtifactError, ImportError) as error:
         typer.echo(f"Sensor training error: {error}", err=True)
         raise typer.Exit(code=1) from error
     typer.echo(
@@ -273,7 +278,6 @@ def sensor_train(config: SensorConfigOption = DEFAULT_SENSOR_CONFIG) -> None:
 @sensor_app.command("evaluate")
 def sensor_evaluate(config: SensorConfigOption = DEFAULT_SENSOR_CONFIG) -> None:
     """Score the frozen detector once on the test period and write the results page."""
-    from baulens.artifacts import ArtifactError
     from baulens.sensor import evaluate
 
     try:
