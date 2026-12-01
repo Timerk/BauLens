@@ -28,6 +28,7 @@ from baulens.report.replay import (
     write_records,
 )
 from baulens.retrieval.answering import AnswerResult, answer_question, load_prompt
+from baulens.retrieval.checker import CheckerVersion, check_answer
 from baulens.retrieval.chunking import Chunk
 from baulens.retrieval.metrics import Estimate, wilson
 from baulens.retrieval.questions import Question, gold_chunks
@@ -99,6 +100,59 @@ def run_answers(
     return results
 
 
+class ReplayIncompleteError(LookupError):
+    """Some (model, question) pairs have no complete recorded path; nothing may be scored."""
+
+    def __init__(self, missing: Sequence[tuple[str, str]]) -> None:
+        self.missing = list(missing)
+        pairs = ", ".join(f"{model} {question}" for model, question in self.missing)
+        super().__init__(f"no complete recorded reply for: {pairs}")
+
+
+def replay_misses(results: Sequence[AnswerResult]) -> list[tuple[str, str]]:
+    return [(r.model, r.question_id) for r in results if r.status == "replay_miss"]
+
+
+MANIFEST = "manifest.yaml"
+
+
+class ReplayManifest(BaseModel):
+    """Which checker and prompt produced the recorded answer replies."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    checker_version: int
+    prompt_versions: list[str]
+
+
+def load_manifest(directory: Path) -> ReplayManifest | None:
+    path = directory / MANIFEST
+    if not path.exists():
+        return None
+    with path.open(encoding="utf-8") as handle:
+        return ReplayManifest.model_validate(yaml.safe_load(handle))
+
+
+def update_manifest(directory: Path, checker_version: int, prompt_version: str) -> None:
+    """Record a live run; refuses to mix replies produced by different checkers."""
+    manifest = load_manifest(directory)
+    if manifest is not None and manifest.checker_version != checker_version:
+        raise ValueError(
+            f"the recorded replies were produced with checker v{manifest.checker_version}; "
+            f"recording with v{checker_version} would mix correction paths"
+        )
+    prompts = sorted({*(manifest.prompt_versions if manifest else []), prompt_version})
+    directory.mkdir(parents=True, exist_ok=True)
+    text = yaml.safe_dump(
+        {"checker_version": checker_version, "prompt_versions": prompts}, sort_keys=False
+    )
+    (directory / MANIFEST).write_text(
+        "# Written by `baulens retrieval answer --source live`.\n" + text,
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
 def save_replays(directory: Path, client: RecordingClient) -> Path:
     """Merge new records into the model's replay file (same key: newest wins)."""
     path = replay_path(directory, client.model)
@@ -158,6 +212,9 @@ def score_answers(
 ) -> AnswerMetrics:
     by_id = {question.id: question for question in questions}
     rows = [result for result in results if by_id[result.question_id].split == split]
+    missing = replay_misses(rows)
+    if missing:
+        raise ReplayIncompleteError(missing)
     answerable = [r for r in rows if by_id[r.question_id].answerable]
     unanswerable = [r for r in rows if not by_id[r.question_id].answerable]
     golds = {qid: gold_chunks(by_id[qid], chunks) for qid in (r.question_id for r in answerable)}
@@ -269,5 +326,85 @@ def review_table(rows: Sequence[AnswerMetrics]) -> str:
         f"| {row.model} | {row.split} | {row.delivered} | {sum(row.reviewed.values())} | "
         f"{row.reviewed['correct']} | {row.reviewed['partial']} | {row.reviewed['incorrect']} |"
         for row in reviewed
+    ]
+    return "\n".join([header, *lines])
+
+
+class RecheckRow(BaseModel):
+    """Post-hoc re-check of the recorded final replies with another checker version."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    model: str
+    split: str
+    checker_version: int
+    delivered: int
+    newly_rejected: list[str]
+    """Delivered answers whose text fails the re-check."""
+    newly_passing: list[str]
+    """Answers rejected at recording time whose last draft passes the re-check."""
+    delivered_unanswerable_after: int
+
+
+def recheck(
+    results: Sequence[AnswerResult],
+    questions: Sequence[Question],
+    chunks: Mapping[str, Chunk],
+    *,
+    split: str,
+    version: CheckerVersion,
+) -> RecheckRow:
+    """Apply checker ``version`` to the final recorded reply of each question.
+
+    No model is called: a stricter checker would have asked for corrections that were never
+    recorded, so this only says which recorded final texts the other checker accepts.
+    """
+    by_id = {question.id: question for question in questions}
+    rows = [r for r in results if by_id[r.question_id].split == split]
+    missing = replay_misses(rows)
+    if missing:
+        raise ReplayIncompleteError(missing)
+    rejected, passing, unanswerable = [], [], 0
+    for result in rows:
+        draft = next(
+            (a.draft for a in reversed(result.attempts) if a.draft and a.draft.beantwortbar),
+            None,
+        )
+        if draft is None or result.status not in ("answered", "rejected"):
+            continue
+        retrieved = {chunk_id: chunks[chunk_id] for chunk_id in result.retrieved}
+        ok = check_answer(draft.antwort, draft.quellen, retrieved, version=version).passed
+        if result.status == "answered" and not ok:
+            rejected.append(result.question_id)
+        if result.status == "rejected" and ok:
+            passing.append(result.question_id)
+        delivered_after = (result.status == "answered" and ok) or (
+            result.status == "rejected" and ok
+        )
+        if delivered_after and not by_id[result.question_id].answerable:
+            unanswerable += 1
+    return RecheckRow(
+        model=rows[0].model if rows else "",
+        split=split,
+        checker_version=version,
+        delivered=sum(r.status == "answered" for r in rows),
+        newly_rejected=rejected,
+        newly_passing=passing,
+        delivered_unanswerable_after=unanswerable,
+    )
+
+
+def recheck_table(rows: Sequence[RecheckRow]) -> str:
+    header = (
+        "| Model | Split | Delivered (v1, recorded) | Delivered texts that fail v2 | v1 rejections "
+        "whose last draft passes v2 | Answers to unanswerable questions passing v2 |\n"
+        "| --- | --- | ---: | --- | --- | ---: |"
+    )
+    lines = [
+        f"| {row.model} | {row.split} | {row.delivered} | "
+        f"{len(row.newly_rejected)} ({', '.join(row.newly_rejected) or '-'}) | "
+        f"{len(row.newly_passing)} ({', '.join(row.newly_passing) or '-'}) | "
+        f"{row.delivered_unanswerable_after} |"
+        for row in rows
     ]
     return "\n".join([header, *lines])

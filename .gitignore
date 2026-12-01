@@ -22,6 +22,7 @@ htmlcov/
 !/data/retrieval_replays/*.jsonl
 !/data/retrieval_replays/answers/
 !/data/retrieval_replays/answers/*.jsonl
+!/data/retrieval_replays/answers/manifest.yaml
 /models/
 /artifacts/
 /reports/

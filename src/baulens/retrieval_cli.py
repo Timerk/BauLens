@@ -1,5 +1,6 @@
 """``baulens retrieval``: retrieval over technical documents and citation-checked answers."""
 
+import sys
 from collections.abc import Callable, Sequence
 from enum import StrEnum
 from pathlib import Path
@@ -40,6 +41,22 @@ class SplitChoice(StrEnum):
     ALL = "all"
 
 
+def _console() -> Console:
+    """A console that cannot crash on characters the terminal encoding lacks.
+
+    Windows consoles often use CP1252, which has no "Δ" or the minus sign; those print as "?". Files
+    written by the commands stay UTF-8.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(errors="replace")
+            except (ValueError, OSError):
+                continue
+    return Console()
+
+
 def _say(console: Console, text: str) -> None:
     console.print(text, markup=False, highlight=False, soft_wrap=True)
 
@@ -63,11 +80,12 @@ def _splits(choice: SplitChoice) -> tuple["Split", ...]:
 
 
 def _documents(console: Console) -> "list[Document]":
+    from baulens.data.download import DatasetError
     from baulens.retrieval.pipeline import load_documents
 
     try:
         return load_documents()
-    except FileNotFoundError as error:
+    except (FileNotFoundError, DatasetError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(code=1) from error
 
@@ -94,7 +112,7 @@ def retrieval_check(config_path: ConfigOption = DEFAULT_CONFIG) -> None:
     from baulens.retrieval.questions import gold_chunks, unresolved_evidence
 
     config = _config(config_path)
-    console = Console()
+    console = _console()
     documents = _documents(console)
     questions = _questions(config)
     failed = False
@@ -146,7 +164,7 @@ def retrieval_evaluate(
     from baulens.retrieval.pipeline import RankingReplayMissError, RankingStore, rankings_path
 
     config = _config(config_path)
-    console = Console()
+    console = _console()
     documents = _documents(console)
     questions = _questions(config)
     store = RankingStore(rankings_path(config))
@@ -277,18 +295,25 @@ def retrieval_answer(
     from baulens.report.replay import RecordingClient, ReplayClient
     from baulens.retrieval.answer_eval import (
         answer_replay_dir,
+        load_manifest,
         load_reviews,
+        recheck,
+        recheck_table,
+        replay_misses,
         run_answers,
         save_replays,
         score_answers,
+        update_manifest,
     )
+    from baulens.retrieval.answering import load_prompt
+    from baulens.retrieval.checker import LATEST_CHECKER
     from baulens.retrieval.docs import write_answer_docs
 
     config = _config(config_path)
     if prompt is not None and prompt != config.prompt_template:
         config = config.model_copy(update={"prompt_template": prompt})
         update_docs = False
-    console = Console()
+    console = _console()
     questions = _questions(config)
     wanted = set(_splits(split))
     subset = [q for q in questions.questions if q.split in wanted]
@@ -321,27 +346,66 @@ def retrieval_answer(
             finally:
                 inner.close()
                 save_replays(directory, recorder)
+                update_manifest(
+                    directory,
+                    config.checker_version,
+                    load_prompt(config.prompt_template).prompt_version,
+                )
+    manifest = load_manifest(directory)
+    if manifest is not None and manifest.checker_version != config.checker_version:
+        typer.echo(
+            f"The recorded replies were produced with checker v{manifest.checker_version}, the "
+            f"config asks for v{config.checker_version}. Other checker versions are reported "
+            "only as a re-check of the recorded replies.",
+            err=True,
+        )
+        raise typer.Exit(code=2)
     rows = []
+    rechecks = []
     all_results = {}
+    missing: list[tuple[str, str]] = []
     for model in config.answer_models if update_docs else chosen:
         results = run_answers(
             config, subset, rankings, index.by_id, ReplayClient.from_directory(directory, model)
         )
-        if all(result.status == "replay_miss" for result in results):
-            _say(console, f"{model}: no recorded replies for this prompt and these questions")
-            continue
+        missing += replay_misses(results)
         all_results[model] = results
+    if missing:
+        typer.echo(
+            "Replay miss: no complete recorded reply for "
+            + ", ".join(f"{model} {question}" for model, question in missing)
+            + ". Nothing was scored; record them with --source live.",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    for results in all_results.values():
         for name in sorted(wanted):
             rows.append(
                 score_answers(
                     results, questions.questions, list(index.chunks), split=name, reviews=reviews
                 )
             )
+            if config.checker_version != LATEST_CHECKER:
+                rechecks.append(
+                    recheck(
+                        results,
+                        questions.questions,
+                        index.by_id,
+                        split=name,
+                        version=LATEST_CHECKER,
+                    )
+                )
     from baulens.retrieval.answer_eval import answers_table
 
     _say(console, answers_table(rows))
+    if rechecks:
+        _say(
+            console,
+            f"Post-hoc re-check of the recorded final replies with checker v{LATEST_CHECKER}:",
+        )
+        _say(console, recheck_table(rechecks))
     if update_docs:
-        for path in write_answer_docs(config, rows, all_results, index):
+        for path in write_answer_docs(config, rows, rechecks, index):
             _say(console, f"wrote {path}")
 
 
@@ -360,7 +424,7 @@ def retrieval_ask(
     from baulens.retrieval.questions import Question
 
     config = _config(config_path)
-    console = Console()
+    console = _console()
     if Settings().llm_mode == "replay":
         typer.echo("BAULENS_LLM_MODE=replay: live answers are disabled.", err=True)
         raise typer.Exit(code=2)
