@@ -298,11 +298,13 @@ def retrieval_answer(
     from baulens.report.clients import OllamaClient
     from baulens.report.replay import RecordingClient, ReplayClient
     from baulens.retrieval.answer_eval import (
+        MANIFEST,
         ReplayConflictError,
         answer_replay_dir,
         check_manifest,
         contexts_for,
         load_reviews,
+        manifest_text,
         merged_replays,
         recheck,
         recheck_table,
@@ -310,12 +312,11 @@ def retrieval_answer(
         replay_misses,
         run_answers,
         score_answers,
-        update_manifest,
     )
     from baulens.retrieval.answering import first_call_key, load_prompt
     from baulens.retrieval.checker import LATEST_CHECKER
     from baulens.retrieval.docs import write_answer_docs
-    from baulens.retrieval.files import write_text_atomic
+    from baulens.retrieval.files import commit_files
 
     config = _config(config_path)
     if prompt is not None and prompt != config.prompt_template:
@@ -372,7 +373,7 @@ def retrieval_answer(
             )
             recorder = RecordingClient(inner)
             try:
-                run_answers(
+                results = run_answers(
                     config,
                     subset,
                     rankings,
@@ -382,17 +383,26 @@ def retrieval_answer(
                 )
             finally:
                 inner.close()
+            failed = [r.question_id for r in results if r.status == "error"]
+            if failed:
+                typer.echo(
+                    f"{model}: the model failed for {', '.join(failed)}. Nothing was "
+                    "recorded; run again when the model is available.",
+                    err=True,
+                )
+                raise typer.Exit(code=1)
             recorders.append(recorder)
-        # Only a complete run is written; each file is replaced atomically.
+        # Only a complete run is recorded: replies, manifest and rankings in one transaction.
         try:
-            merged = [merged_replays(directory, recorder) for recorder in recorders]
+            changes = dict(merged_replays(directory, recorder) for recorder in recorders)
         except ReplayConflictError as error:
             typer.echo(f"Refused: {error}. Nothing was changed.", err=True)
             raise typer.Exit(code=2) from error
-        for path, text in merged:
-            write_text_atomic(path, text)
-        update_manifest(directory, config.checker_version, answer_prompt.prompt_version)
-        store.save()
+        changes[directory / MANIFEST] = manifest_text(
+            directory, config.checker_version, answer_prompt.prompt_version
+        )
+        changes[store.path] = store.text()
+        commit_files(changes)
     rows = []
     rechecks = []
     all_results = {}

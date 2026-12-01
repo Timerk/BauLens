@@ -166,6 +166,13 @@ def recorded_keys(directory: Path, model: str) -> set[str]:
 
 def update_manifest(directory: Path, checker_version: int, prompt_version: str) -> None:
     """Record a live run; refuses to mix replies produced by different checkers."""
+    write_text_atomic(
+        directory / MANIFEST, manifest_text(directory, checker_version, prompt_version)
+    )
+
+
+def manifest_text(directory: Path, checker_version: int, prompt_version: str) -> str:
+    """The manifest after a live run with this checker and prompt; nothing is written."""
     manifest = load_manifest(directory)
     if manifest is not None and manifest.checker_version != checker_version:
         raise ValueError(
@@ -173,13 +180,10 @@ def update_manifest(directory: Path, checker_version: int, prompt_version: str) 
             f"recording with v{checker_version} would mix correction paths"
         )
     prompts = sorted({*(manifest.prompt_versions if manifest else []), prompt_version})
-    directory.mkdir(parents=True, exist_ok=True)
     text = yaml.safe_dump(
         {"checker_version": checker_version, "prompt_versions": prompts}, sort_keys=False
     )
-    write_text_atomic(
-        directory / MANIFEST, "# Written by `baulens retrieval answer --source live`.\n" + text
-    )
+    return "# Written by `baulens retrieval answer --source live`.\n" + text
 
 
 def merged_replays(directory: Path, client: RecordingClient) -> tuple[Path, str]:
