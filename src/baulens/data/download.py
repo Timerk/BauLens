@@ -94,9 +94,7 @@ class DocumentCorpusSpec(BaseModel):
         return self.page_url_template.format(title=title, revision=document.revision)
 
 
-class DatasetManifest(
-    RootModel[dict[DatasetName, DatasetSpec | FileSetSpec | DocumentCorpusSpec]]
-):
+class DatasetManifest(RootModel[dict[DatasetName, DatasetSpec | FileSetSpec | DocumentCorpusSpec]]):
     """Archive, file-set or document sources and the expected layout of each dataset."""
 
 
