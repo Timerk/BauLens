@@ -109,3 +109,38 @@ def test_v2_round_two_rejects(answer: str, source: str) -> None:
 )
 def test_v2_round_two_accepts(answer: str, source: str) -> None:
     assert _check(answer, source) == set()
+
+
+@pytest.mark.parametrize(
+    ("answer", "source", "passes"),
+    [
+        ("Abstand 4\tcm.", "Abstand 4 mm.", False),  # a tab is whitespace too
+        ("Es sind 4 N/mm^2.", "Es sind 4 N/mm².", True),  # ^2 is an exponent
+        ("Es sind 4 N/mm^2.", "Es sind 4 N/mm^3 und 2 Proben.", False),  # not the number 2
+        ("Nach iso 9001.", "Seit 9001 Jahren.", False),  # prefix in any case
+        ("Nach ISO 9001.", "Nach iso 9001.", True),
+        ("Nach EN 206:2013.", "Nach EN 206:2013+A2:2021.", False),  # amendment differs
+        ("Nach EN 206:2013+A2:2021.", "Nach EN 206:2013+A2:2021.", True),
+        ("Es sind [4] MPa.", "Es sind 4 Proben und 9 MPa.", False),  # read as 4 MPa
+        ("Es sind [4] MPa.", "Es sind 4 MPa.", True),
+        ("Der Messwert ist: [999].", "Der Messwert ist 4.", False),  # a value after ":"
+        ("Quelle [BETON#1]: 4 MPa.", "Es sind 4 MPa.", False),  # exact case
+        ("Quelle [beton#1/foo]: 4 MPa.", "Es sind 4 MPa.", False),  # ID ends at "]" only
+        ("Es sind 4 MPa (beton#1).", "Es sind 4 MPa.", True),
+        ("Klasse C30/37.", "Klassen C30/40 und C28/37.", False),  # one class, not 30 and 37
+        ("Klasse C30/37.", "Klasse C30/37 und C35/45.", True),
+        ("Klasse LC25/28.", "Klasse C25/28.", False),
+        ("Klasse LC25/28.", "Klasse LC 25/28.", True),
+    ],
+)
+def test_v2_round_three(answer: str, source: str, passes: bool) -> None:
+    assert (_check(answer, source) == set()) is passes
+
+
+def test_q23_depends_on_the_spelled_out_unit_alias(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The alias table was added after q23's test failure was inspected; without it the
+    # q23 pattern is rejected (results page, "Post-hoc re-check").
+    answer, source = "Es sind 20 N/mm².", "wenigstens 20 Newton pro Quadratmillimeter"
+    assert _check(answer, source) == set()
+    monkeypatch.setattr("baulens.retrieval.checker._UNIT_WORDS", ())
+    assert _check(answer, source)

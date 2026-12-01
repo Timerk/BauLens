@@ -28,18 +28,28 @@ Quadratmillimeter" as "N/mm²", "Millimeter" as "mm"). It then requires
   member. A number without a unit in the answer matches on value;
 * dates and clock times to appear as whole tokens ("1.01.2020" does not match inside
   "11.01.2020");
-* standard designations to match in full: number, parts, amendments or national annexes
-  (``/A1``, ``/NA``) and edition. "DIN EN 206" is unsupported by "DIN EN 206-1" or
-  "DIN EN 206:2014". A national adoption prefix is optional ("EN 206" and "DIN EN 206" are
-  the same designation);
+* standard designations (prefixes in any case, so "iso 9001" is one) to match in full:
+  number, parts, national annexes (``/NA``), edition and amendments (``+A2:2021``).
+  "DIN EN 206" is unsupported by "DIN EN 206-1" or "DIN EN 206:2014", and "EN 206:2013" by
+  "EN 206:2013+A2:2021". A national adoption prefix is optional ("EN 206" and "DIN EN 206"
+  are the same designation);
+* concrete strength classes (``C30/37``, ``LC25/28``) to appear as the same class, not as two
+  numbers from different classes;
 * digit strings to be well formed: ``1.000.5`` and ``1000,,5`` are rejected instead of being
   read as two numbers;
-* every chunk-ID-like token in the answer text (``mauerwerk#20``, ``beton#1-extra``) to be
-  exactly a retrieved chunk ID. Chunk IDs and footnote markers such as ``[1]`` are removed
-  before numbers are extracted, so they are neither claims nor violations. A bracketed number
-  counts as a footnote only directly after a word or punctuation, not after a word that
-  introduces a value ("beträgt [999]") and not before a unit ("[999] MPa"); otherwise it is
-  checked as a number.
+* every chunk-ID-like token in the answer text (``mauerwerk#20``, ``beton#1-extra``,
+  ``BETON#1``, ``beton#1/foo``) to be exactly a retrieved chunk ID, in the same case; an ID
+  ends only at a closing bracket, whitespace, comma or semicolon. Chunk IDs and footnote
+  markers such as ``[1]`` are removed before numbers are extracted, so they are neither claims
+  nor violations. A bracketed number counts as a footnote only directly after a word or
+  punctuation, not after a word that introduces a value ("beträgt [999]"), not after ":" or
+  "=" and not before a unit; any other bracketed number is read as a plain number ("[4] MPa"
+  as "4 MPa").
+
+Known limits of v2: it is a rule-based check of the notations above. Numbers written in other
+ways (units it does not know, other spelled-out forms, values split across sentences) and
+claims without numbers are not checked, and it makes no claim of robustness against answers
+written to evade it.
 
 What neither version verifies: that the prose around the numbers is true, that a number is
 used for the right quantity (a value copied from the wrong sentence of a cited chunk
@@ -70,7 +80,7 @@ ViolationKind = Literal[
     "malformed_number",
 ]
 
-_ID_TOKEN = re.compile(r"(?<![\w#-])[^\W_][\w-]*#[\w#-]*")
+_ID_TOKEN = re.compile(r"(?<![\w#-])[^\W_][\w-]*#[^\s\]),;]*")
 _ID_EXACT = re.compile(r"[^\W_][\w-]*#[0-9]+")
 _FOOTNOTE = re.compile(r"\[\s*\d{1,3}(?:\s*[,;]\s*\d{1,3})*\s*\]")
 _VALUE_WORDS = frozenset(
@@ -80,8 +90,12 @@ _VALUE_WORDS = frozenset(
 )
 _DESIGNATION = re.compile(
     r"(?<![\w])(?:(?:DIN|EN|ISO|IEC|ÖNORM|SN)\s+)+[0-9]{1,5}(?:-[0-9]{1,3})*"
-    r"(?:/[A-Za-z0-9]+)*(?::[0-9]{4}(?:-[0-9]{2})?)?(?![\w-])"
+    r"(?:/[A-Za-z0-9]+)*(?::[0-9]{4}(?:-[0-9]{2})?)?"
+    r"(?:\+A[0-9]{1,2}(?::[0-9]{4}(?:-[0-9]{2})?)?)*(?![\w+-])",
+    re.IGNORECASE,
 )
+# 6: concrete strength classes (C30/37, LC25/28) are compared as one token.
+_STRENGTH_CLASS = re.compile(r"(?<![\w/])(L?C) ?([0-9]{1,3})/([0-9]{1,3})(?![\w/])")
 _NATIONAL_PREFIX = re.compile(r"^(?:DIN|ÖNORM|SN) (?=(?:EN|ISO|IEC) )")
 _EXPONENT = re.compile(r"(?<![\w])(km|mm|cm|dm|µm|μm|m)([23])(?![\w])")
 _CELSIUS = re.compile(r"(?:Grad\s+Celsius|°\s+C\b)", re.IGNORECASE)
@@ -97,7 +111,8 @@ _UNIT_WORDS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (r"Zentimetern?", "cm"),
     )
 )
-_SPACE_RUN = re.compile(r"[ \t]{2,}")
+_SPACE_RUN = re.compile(r"[^\S\n]+")
+_CARET_EXPONENT = re.compile(r"(?<=[A-Za-zµμ])\^([23])(?![0-9])")
 _LIST_GAP = re.compile(r"^\s*(?:,|und|oder|bzw\.|sowie)\s*$")
 _DIGIT_RUN = re.compile(r"[0-9]+(?:[.,]+[0-9]+)*")  # digits with any separators between
 _WELL_FORMED = re.compile(
@@ -260,6 +275,8 @@ def _check_v1(answer: str, citations: Sequence[str], retrieved: Mapping[str, Chu
 def _prepare(text: str) -> str:
     """v2 normalisation shared by answer and cited text (lengths may change)."""
     text = normalize_typography(unicodedata.normalize("NFKC", text))
+    text = _SPACE_RUN.sub(" ", text)
+    text = _CARET_EXPONENT.sub(lambda m: "²" if m[1] == "2" else "³", text)
     text = _EXPONENT.sub(lambda m: m[1] + ("²" if m[2] == "2" else "³"), text)
     text = _CELSIUS.sub("°C", text)
     for pattern, symbol in _UNIT_WORDS:
@@ -271,10 +288,23 @@ def _designation(text: str) -> str:
     return _NATIONAL_PREFIX.sub("", normalize_reference(text))
 
 
+def _strength_class(match: re.Match[str]) -> str:
+    return f"{match[1].upper()}{match[2]}/{match[3]}"
+
+
 def _blank(text: str, spans: Sequence[tuple[int, int]]) -> str:
     for start, end in spans:
         text = text[:start] + " " * (end - start) + text[end:]
     return text
+
+
+def _unwrap_numbers(text: str) -> str:
+    """ "[4] MPa" is read as "4 MPa": a bracketed number that is not a footnote is a value."""
+    return re.sub(
+        r"\[\s*([0-9]{1,3}(?:\s*[,;]\s*[0-9]{1,3})*)\s*\]",
+        lambda m: m[1],
+        text,
+    )
 
 
 def _footnote_spans(text: str) -> list[tuple[int, int]]:
@@ -282,7 +312,7 @@ def _footnote_spans(text: str) -> list[tuple[int, int]]:
     spans = []
     for match in _FOOTNOTE.finditer(text):
         before = text[: match.start()].rstrip()
-        if not before or before[-1] in "[(":
+        if not before or before[-1] in "[(:=":
             continue
         previous = before.split()[-1].casefold().strip("„“\"'()")
         if previous in _VALUE_WORDS:
@@ -333,11 +363,10 @@ def _check_v2(answer: str, citations: Sequence[str], retrieved: Mapping[str, Chu
     claim = _prepare(answer)
     checked = 0
     # Chunk-ID-like tokens must be exactly a retrieved ID; then they are not claims.
-    known = {chunk_id.casefold() for chunk_id in retrieved}
     ids = list(_ID_TOKEN.finditer(claim))
     for match in ids:
         written = match.group()
-        if not _ID_EXACT.fullmatch(written) or written.casefold() not in known:
+        if not _ID_EXACT.fullmatch(written) or written not in retrieved:
             violations.append(Violation(kind="unretrieved_citation", text=written))
     claim = _blank(claim, [m.span() for m in ids])
     # Standard designations are compared in full, then removed before numbers are read.
@@ -347,7 +376,15 @@ def _check_v2(answer: str, citations: Sequence[str], retrieved: Mapping[str, Chu
         if _designation(match.group()) not in source_designations:
             violations.append(Violation(kind="unsupported_number", text=match.group()))
     claim = _blank(claim, [m.span() for m in designations])
-    claim = _blank(claim, _footnote_spans(claim))
+    # Strength classes are compared as whole classes, then removed before numbers are read.
+    source_classes = {_strength_class(m) for m in _STRENGTH_CLASS.finditer(source_text)}
+    classes = list(_STRENGTH_CLASS.finditer(claim))
+    for match in classes:
+        checked += 1
+        if _strength_class(match) not in source_classes:
+            violations.append(Violation(kind="unsupported_number", text=match.group()))
+    claim = _blank(claim, [m.span() for m in classes])
+    claim = _unwrap_numbers(_blank(claim, _footnote_spans(claim)))
 
     extraction = extract(claim)
     malformed: list[tuple[int, int]] = []
