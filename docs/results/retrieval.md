@@ -12,13 +12,13 @@ chunk; everything else is delivered as a refusal. The architecture decision is i
 | --- | --- |
 | Corpus | 37 German Wikipedia articles (concrete, cement, binders, reinforcement, special concretes, masonry, testing, damage), raw wikitext pinned by revision ID and SHA-256 in [`configs/datasets.yaml`](../../configs/datasets.yaml); 432,000 characters after cleaning; licence CC BY-SA 4.0 ([attribution](../../DATA_LICENSES.md)) |
 | Questions | 60 German questions in [`data/retrieval/questions.yaml`](../../data/retrieval/questions.yaml), written from the cleaned documents before any retrieval run: 50 answerable, each with one or two verbatim gold quotes, and 10 unanswerable (plausible for the domain, absence checked by searching the corpus; several are near misses, for example the number of cement *works* is in the corpus but the number of sand-lime brick works is not) |
-| Split | Stratified by answerability, seed 42: dev 18 (15 + 3), test 42 (35 + 7). The test portion is frozen: its SHA-256 is pinned in [`configs/retrieval.yaml`](../../configs/retrieval.yaml), and both the CLI and a test refuse a changed test set |
+| Split | Stratified by answerability, seed 42: dev 18 (15 + 3), test 42 (35 + 7). The test portion is frozen: the SHA-256 of its question texts, answerability flags, reference answers and gold passages is pinned in [`configs/retrieval.yaml`](../../configs/retrieval.yaml), and both the CLI and a test refuse a changed test set. The file has one commit, made before any retrieval run |
 | Relevance | A chunk is relevant if it contains a gold quote (whitespace-normalised). Five questions accept either of two passages (the same fact in two articles); one (q26) needs two passages and counts as found if either is retrieved |
 | Retrieval | BM25 (k1 1.5, b 0.75) over CISTEM-stemmed tokens; dense cosine search with `bge-m3` or `qwen3-embedding:0.6b` via Ollama; hybrid = reciprocal rank fusion of the BM25 and dense top 50 (k = 60) |
 | Metrics | recall@k = share of answerable questions with a gold chunk in the top k; MRR over the top 20; 95 % percentile bootstrap intervals over questions (2,000 resamples, seed 42) and paired bootstrap differences |
 | Tuning | On dev only: chunk size (600 or 1,200 characters), embedding model, method for answering and the answer prompt. The test split was scored once, with the frozen choices; the unselected embedding model is reported on test for information |
 | Answering | Top 5 chunks of the frozen retriever; `gemma3:4b` (default), `qwen2.5:3b`, `llama3.2:3b` (Q4_K_M, Ollama 0.40.19); temperature 0, seed 42, `num_ctx` 4096, `num_predict` 512; JSON schema `{beantwortbar, antwort, quellen}` with `quellen` restricted to the retrieved IDs; one schema retry, one correction after a failed check, then a refusal |
-| Checker | [`checker.py`](../../src/baulens/retrieval/checker.py): at least one citation, every cited ID retrieved, every number (German format, [`baulens.report.numbers`](../../src/baulens/report/numbers.py)) equal to a number in a cited chunk, English decimal points rejected, every number word, Roman numeral, date and standard reference present in a cited chunk |
+| Checker | v1 in [`checker.py`](../../src/baulens/retrieval/checker.py), pinned as `checker_version: 1`, produced every recorded reply and every result below: at least one citation, every cited ID retrieved, every number (German format, [`baulens.report.numbers`](../../src/baulens/report/numbers.py)) equal to a number in a cited chunk, English decimal points rejected, every number word, Roman numeral, date and standard reference present in a cited chunk. v2 (review fixes, see [Post-hoc re-check](#post-hoc-re-check-with-checker-v2)) is reported only as a re-check of the recorded replies |
 | Replay | Dense rankings in `data/retrieval_replays/dense_rankings.jsonl`, answers in `data/retrieval_replays/answers/` (key: model, retrieved chunks, prompt version, messages, schema). `--source replay` re-scores without Ollama; it needs the downloaded corpus |
 | Hardware | Windows 11 laptop, AMD Ryzen 7 5700U (8 cores), 15 GiB RAM, CPU only |
 
@@ -45,6 +45,13 @@ chunk; everything else is delivered as a refusal. The architecture decision is i
   limits of 360 and 340 N/mm²).
 - **Single run.** Decoding is deterministic (temperature 0, seed), so there is no run-to-run
   variance to report, but prompt wording effects were explored only on the 18 dev questions.
+- **Checker v1 has known gaps.** A review after the test run found that v1 ignores units
+  ("2,5 cm" passes against a cited "2,5 mm"), matches dates and standards inside longer ones,
+  reads a malformed "1.000.5" as 1000 and 5, and does not check chunk IDs written into the
+  answer text. Checker v2 fixes these, but several gaps were found on test questions, so the
+  published results stay those of v1. v2 is applied only to the recorded final replies. That
+  re-check cannot show what would have happened with v2 in the loop, because a stricter checker
+  would have asked for corrections that were never recorded.
 
 ## Headline results
 
@@ -69,20 +76,24 @@ chunk; everything else is delivered as a refusal. The architecture decision is i
   above.
 - **What the checker caught and what it cost.** It rejected an invented inventor and year for
   the rebound hammer (q53, `gemma3:4b`, which refused after the correction) and corrected one
-  more draft. It also rejected two correct `gemma3:4b` answers on test because the model wrote
-  footnote markers such as "[1]" or a chunk ID that was not retrieved into the text (q23, q45).
+  more draft. It also rejected two `gemma3:4b` test answers with a correct core: q23 because the
+  model wrote footnote markers such as "[1]" into the text (a false rejection; checker v2 accepts
+  it), and q45 because the model wrote the chunk ID `zement#19`, which was not retrieved, for a
+  fact from the cited `zement#15` (v2 still rejects it, as an unretrieved citation).
 
 ## Dev tuning (retrieval)
 
-All four dev setups put a gold chunk in the top 5 for all 15 answerable dev questions, so dev
-recall cannot separate them. The choices were made on MRR and fixed before the test split was
-scored: 600-character chunks (dense `bge-m3` MRR 0.90 against 0.85 at 1,200 characters, and
-shorter answer prompts), `bge-m3` (dense MRR 0.90 against 0.83 for `qwen3-embedding:0.6b`) and
-hybrid retrieval for answering (MRR 0.93, the highest with `bge-m3`). These are differences of
-one or two questions out of 15, so the choices are weakly informed.
+On dev, BM25 and every hybrid setup put a gold chunk in the top 5 for all 15 answerable
+questions, as did dense `bge-m3` at both chunk sizes; only dense `qwen3-embedding:0.6b` at 600
+characters missed one (14 of 15). Dev recall therefore barely separates the setups. The
+choices were made on MRR and fixed before the test split was scored: 600-character chunks
+(dense `bge-m3` MRR 0.90 against 0.85 at 1,200 characters, and shorter answer prompts),
+`bge-m3` (dense MRR 0.90 against 0.83 for `qwen3-embedding:0.6b`) and hybrid retrieval for
+answering (MRR 0.93, the highest with `bge-m3`). These are differences of one or two questions
+out of 15, so the choices are weakly informed.
 
 <!-- retrieval-dev:begin -->
-_Generated by `baulens retrieval evaluate --source replay` on 2026-11-30 from recorded dense rankings (replay); cleaner `wikitext-v1`, chunker `paragraph-v1`, Windows 11._
+_Generated by `baulens retrieval evaluate --source replay` on 2026-12-01 from recorded dense rankings (replay); cleaner `wikitext-v1`, chunker `paragraph-v1`, Windows 11._
 
 | Split | Chunks | Method | Questions | recall@1 | recall@3 | recall@5 | recall@10 | MRR |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -116,7 +127,7 @@ _Generated by `baulens retrieval evaluate --source replay` on 2026-11-30 from re
 ## Test results (retrieval)
 
 <!-- retrieval-test:begin -->
-_Generated by `baulens retrieval evaluate --source replay` on 2026-11-30 from recorded dense rankings (replay); cleaner `wikitext-v1`, chunker `paragraph-v1`, Windows 11._
+_Generated by `baulens retrieval evaluate --source replay` on 2026-12-01 from recorded dense rankings (replay); cleaner `wikitext-v1`, chunker `paragraph-v1`, Windows 11._
 
 | Split | Chunks | Method | Questions | recall@1 | recall@3 | recall@5 | recall@10 | MRR |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -165,7 +176,7 @@ answer. Both rows come from `baulens retrieval answer --model gemma3:4b --split 
 
 
 <!-- answers:begin -->
-_Generated by `baulens retrieval answer` on 2026-11-30, re-scored offline from the recorded replies in `data/retrieval_replays/answers/`; prompt `answer-v1+a617d8cb`, checker v1, hybrid retrieval, top 5 chunks of 600 chars, embedding `bge-m3`, index `2d85b63f646e`; intervals are 95 % Wilson intervals._
+_Generated by `baulens retrieval answer` on 2026-12-01, re-scored offline from the recorded replies in `data/retrieval_replays/answers/`; prompt `answer-v1+a617d8cb`, checker v1, hybrid retrieval, top 5 chunks of 600 chars, embedding `bge-m3`, index `2d85b63f646e`; intervals are 95 % Wilson intervals._
 
 | Model | Split | Gold chunk in context | Answered (answerable) | Answered and cites gold | Refused / rejected / failed (answerable) | Abstained (unanswerable) | First draft passes check | Calls per question | Latency median / p95 (s) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -201,6 +212,31 @@ Hand review of delivered answers:
 
 ![Answer outcomes on the test split](../figures/retrieval/answers_test.png)
 
+### Post-hoc re-check with checker v2
+
+These rows apply checker v2 to the final recorded reply of each question; they are not a new
+run and do not replace the results above. "Delivered texts that fail v2" would have been
+rejected. "v1 rejections whose last draft passes v2" would have been accepted without the
+correction that v1 requested. Neither column shows what a run with v2 in the loop would have
+produced.
+
+<!-- answers-recheck:begin -->
+_Post-hoc re-check: checker v2 applied to the final recorded reply of each question, generated on 2026-12-01. No model was called, so corrections that the stricter checker would have requested are not reflected. These rows are not a re-run and do not replace the results above._
+
+| Model | Split | Delivered (v1, recorded) | Delivered texts that fail v2 | v1 rejections whose last draft passes v2 | Answers to unanswerable questions passing v2 |
+| --- | --- | ---: | --- | --- | ---: |
+| gemma3:4b | dev | 17 | 0 (-) | 0 (-) | 2 |
+| gemma3:4b | test | 33 | 0 (-) | 1 (q23) | 0 |
+| qwen2.5:3b | dev | 16 | 0 (-) | 0 (-) | 2 |
+| qwen2.5:3b | test | 39 | 0 (-) | 0 (-) | 4 |
+| llama3.2:3b | dev | 17 | 0 (-) | 0 (-) | 3 |
+| llama3.2:3b | test | 40 | 0 (-) | 0 (-) | 5 |
+<!-- answers-recheck:end -->
+
+The re-check rejects none of the delivered answers and would accept q23 (`gemma3:4b`, test).
+v2 does not change the main weakness: every delivered answer to an unanswerable question
+still passes, because its numbers occur in a cited chunk.
+
 ### Examples
 
 The quoted answers are model output derived from CC BY-SA 4.0 Wikipedia text
@@ -223,9 +259,12 @@ The quoted answers are model output derived from CC BY-SA 4.0 Wikipedia text
   caught one invented fact. It cannot stop a wrong answer built from real numbers of the wrong
   passage, which is how most delivered answers to unanswerable questions
   went wrong.
-- `gemma3:4b` is the default: the only model that abstained on every unanswerable test question,
-  at the cost of two false rejections and of unasked additions. With 7 unanswerable test
-  questions the abstention rates have wide intervals (7 of 7: [65 %, 100 %]).
+- `gemma3:4b` was set as the default answer model in the first pipeline commit (b650107), before
+  any answer was recorded, because it is the default model of the report module
+  ([ADR 0004](../adr/0004-llm-pipeline.md)). No evaluation went into that choice. On test it
+  was also the only model that abstained on every unanswerable question; that is an
+  observation, not the reason, and with 7 unanswerable test questions the interval is wide
+  (7 of 7: [65 %, 100 %]). It paid for it with one false rejection and with unasked additions.
 - A next step would be an abstention signal that does not depend on the model, for example a
   minimum dense similarity, or a check that the material or class named in the question also
   appears in the cited chunk, tuned on a larger dev set.

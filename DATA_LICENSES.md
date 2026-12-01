@@ -130,20 +130,27 @@ open-database benchmark structure for vibration-based Structural Health Monitori
   for edits since 7 June 2023 and [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)
   for earlier edits, as stated in the [Wikimedia Terms of Use](https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use)
   and the [licence update notice](https://creativecommons.org/2023/06/29/wikipedia-moves-to-cc-4-0-licenses/).
-  CC BY-SA 3.0 allows adaptations under a later version, so the revisions can be reused under
-  CC BY-SA 4.0. Verified on 2026-11-30.
+  A pinned revision can contain text from both periods. Verified on 2026-11-30.
 - Authors are the contributors listed in each article's version history (follow the revision
   link and open "Versionsgeschichte").
 - Changes: BauLens strips markup, references, templates, files, categories and the literature
   and link sections, flattens tables to one row per line and splits the text into chunks
   ([`src/baulens/retrieval/corpus.py`](src/baulens/retrieval/corpus.py)).
-- Committed derived material, distributed under CC BY-SA 4.0 with the attribution in this
-  section: the short verbatim gold quotes in [`data/retrieval/questions.yaml`](data/retrieval/questions.yaml),
-  the recorded model answers in `data/retrieval_replays/answers/`, the review notes in
-  `data/retrieval/review.yaml` and the example answers quoted in
-  [`docs/results/retrieval.md`](docs/results/retrieval.md). The questions, references and the
-  code that produced the answers are BauLens's own (MIT). `data/retrieval_replays/dense_rankings.jsonl`
-  holds only chunk IDs and scores.
+- Verbatim excerpts: the short gold quotes in [`data/retrieval/questions.yaml`](data/retrieval/questions.yaml)
+  are unmodified sentences or sentence parts of the pinned revisions. BauLens does not establish
+  per sentence when each was written. Each excerpt is therefore reproduced under the licence of
+  the text it comes from: [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) for
+  text from edits before 7 June 2023, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
+  for later text, in both cases with the attribution in this section (article, revision link,
+  authors via the version history) and without changes. The "later version" clause of
+  CC BY-SA 3.0 applies to adaptations, so it is not used for these verbatim copies.
+- Adapted material, distributed under CC BY-SA 4.0 with the attribution in this section (for
+  text available only under CC BY-SA 3.0 this relies on its licence-compatibility clause for
+  adaptations): the recorded model answers in `data/retrieval_replays/answers/`, the review
+  notes in `data/retrieval/review.yaml` and the example answers quoted in
+  [`docs/results/retrieval.md`](docs/results/retrieval.md).
+- The questions, reference answers and the code that produced the answers are BauLens's own
+  (MIT). `data/retrieval_replays/dense_rankings.jsonl` holds only chunk IDs and scores.
 - The test fixtures in `tests/fixtures/retrieval/` are short texts written for BauLens (MIT);
   they are not Wikipedia text.
 
