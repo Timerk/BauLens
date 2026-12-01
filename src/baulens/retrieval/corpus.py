@@ -19,7 +19,12 @@ import mwparserfromhell
 from mwparserfromhell.nodes import Comment, Heading, Tag, Text, Wikilink
 from mwparserfromhell.wikicode import Wikicode
 
-from baulens.data.download import DocumentCorpusSpec, document_path
+from baulens.data.download import (
+    DatasetError,
+    DocumentCorpusSpec,
+    document_path,
+    verify_checksum,
+)
 
 CLEANER_VERSION = "wikitext-v1"
 LEAD_SECTION = "Einleitung"
@@ -164,13 +169,24 @@ def clean_wikitext(wikitext: str) -> list[Section]:
 
 
 def load_corpus(spec: DocumentCorpusSpec, directory: Path) -> list[Document]:
-    """Read and clean every document of the manifest from ``directory``, in ID order."""
+    """Read, verify and clean every document of the manifest from ``directory``, in ID order.
+
+    Raises :class:`FileNotFoundError` for a missing file and
+    :class:`baulens.data.download.DatasetError` for a file whose SHA-256 differs from the
+    manifest.
+    """
     documents = []
     for document_id, document in sorted(spec.documents.items()):
         path = document_path(directory, document_id)
         if not path.is_file():
             raise FileNotFoundError(
                 f"{path} is missing; run `baulens data download documents` first"
+            )
+        # The download verified the file; verify again, since it may have changed since.
+        if not verify_checksum(path, document.sha256):
+            raise DatasetError(
+                f"SHA-256 mismatch for {path.name} (revision {document.revision}); move it "
+                "aside and run `baulens data download documents`"
             )
         sections = clean_wikitext(path.read_text(encoding="utf-8"))
         documents.append(
