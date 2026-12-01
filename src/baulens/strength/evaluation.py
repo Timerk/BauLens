@@ -10,18 +10,16 @@ import pandas as pd
 from filelock import FileLock
 from threadpoolctl import threadpool_limits  # type: ignore[import-untyped]
 
+from baulens.artifacts import CURRENT_FILE, atomic_file, write_json_atomic
 from baulens.config import StrengthConfig
 from baulens.paths import project_path
 from baulens.strength.artifacts import (
-    CURRENT_PATH,
     CV_SUMMARY_PATH,
     FIT_FILES,
     METADATA_PATH,
     MODEL_PATH,
-    atomic_file,
     read_fit_files,
     run_identity,
-    write_json,
 )
 from baulens.strength.diagnostics import (
     error_summary,
@@ -50,7 +48,7 @@ class EvaluationResult:
 def evaluate(config: StrengthConfig) -> EvaluationResult:
     root = project_path(config.artifacts_dir)
     model_dir = root / "model"
-    if not ((model_dir / CURRENT_PATH).is_file() or (model_dir / MODEL_PATH).is_file()):
+    if not ((model_dir / CURRENT_FILE).is_file() or (model_dir / MODEL_PATH).is_file()):
         raise FileNotFoundError(f"Run strength train before evaluation. Expected {model_dir}")
     with FileLock(str(root / ".strength.lock")), threadpool_limits(limits=config.threads):
         return _evaluate(config, root)
@@ -124,7 +122,7 @@ def _evaluate(config: StrengthConfig, root: Path) -> EvaluationResult:
         shap=shap,
         resamples=config.bootstrap_resamples,
     )
-    write_json(
+    write_json_atomic(
         root / "test_metrics.json",
         {
             "model_version": version,

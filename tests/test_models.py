@@ -19,6 +19,7 @@ from typer.testing import CliRunner
 
 from baulens import models, models_cli
 from baulens.artifacts import MANIFEST_FILE
+from baulens.artifacts import write_json_atomic as write_json
 from baulens.cli import app
 from baulens.config import load_config
 from baulens.models import BundleError, ReleaseManifest, fetch_models, pack_models
@@ -28,7 +29,6 @@ from baulens.strength.artifacts import (
     METADATA_PATH,
     MODEL_PATH,
     publish_fit,
-    write_json,
 )
 
 
@@ -102,6 +102,20 @@ def test_pack_refuses_corrupt_current_generation(strength_generation: Path, tmp_
     out = tmp_path / "bundles"
     with pytest.raises(BundleError, match=r"SHA-256 mismatch for pipeline\.joblib"):
         pack_models(("strength",), out, artifacts_dir=tmp_path / "trained")
+    assert not list(out.glob("*.zip"))
+
+
+def test_pack_refuses_linked_generations_directory(
+    strength_generation: Path, tmp_path: Path, link_directory: Callable[[Path, Path], None]
+) -> None:
+    generations = strength_generation.parent
+    outside = generations.rename(tmp_path / "outside")
+    link_directory(generations, outside)
+    out = tmp_path / "bundles"
+
+    with pytest.raises(BundleError, match="unsafe generations directory"):
+        pack_models(("strength",), out, artifacts_dir=tmp_path / "trained")
+
     assert not list(out.glob("*.zip"))
 
 
@@ -458,21 +472,12 @@ def test_download_deadline_interrupts_stalled_body(
     assert body.closed
 
 
-def _link_directory(link: Path, target: Path) -> None:
-    """Create a directory symlink, or a junction on Windows without symlink rights."""
-    try:
-        link.symlink_to(target, target_is_directory=True)
-    except OSError:
-        try:
-            import _winapi  # Windows only
-        except ImportError:
-            pytest.skip("cannot create directory links here")
-        _winapi.CreateJunction(str(target), str(link))  # type: ignore[attr-defined]
-
-
 @pytest.mark.parametrize("linked", ["module", "model"])
 def test_fetch_refuses_links_on_install_path(
-    strength_generation: Path, tmp_path: Path, linked: str
+    strength_generation: Path,
+    tmp_path: Path,
+    linked: str,
+    link_directory: Callable[[Path, Path], None],
 ) -> None:
     (archive,) = pack_models(
         ("strength",), tmp_path / "bundles", artifacts_dir=tmp_path / "trained"
@@ -483,10 +488,10 @@ def test_fetch_refuses_links_on_install_path(
     module_dir = install / "strength"
     if linked == "module":
         install.mkdir()
-        _link_directory(module_dir, outside)
+        link_directory(module_dir, outside)
     else:
         module_dir.mkdir(parents=True)
-        _link_directory(module_dir / "model", outside)
+        link_directory(module_dir / "model", outside)
     with pytest.raises(BundleError, match="through a link"):
         fetch_models(("strength",), source=archive, trust_local_bundle=True, artifacts_dir=install)
     assert not any(outside.iterdir())

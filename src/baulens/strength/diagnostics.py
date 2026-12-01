@@ -11,7 +11,7 @@ import pandas as pd
 from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator
 
-from baulens.strength.artifacts import atomic_file
+from baulens.artifacts import atomic_file
 from baulens.strength.features import RAW_FEATURES, TARGET
 from baulens.strength.inference import StrengthPredictor
 

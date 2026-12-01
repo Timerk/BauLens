@@ -4,7 +4,6 @@ from dataclasses import asdict, dataclass
 from hashlib import sha256
 from importlib.metadata import version as package_version
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from time import perf_counter
 from typing import cast
 
@@ -13,6 +12,7 @@ import pandas as pd
 from filelock import FileLock
 from threadpoolctl import threadpool_limits  # type: ignore[import-untyped]
 
+from baulens.artifacts import staging_directory, write_json_atomic
 from baulens.config import StrengthConfig
 from baulens.paths import portable_config, project_path
 from baulens.seed import seed_everything
@@ -23,7 +23,6 @@ from baulens.strength.artifacts import (
     MODEL_PATH,
     publish_fit,
     run_identity,
-    write_json,
 )
 from baulens.strength.features import RAW_FEATURES, TARGET
 from baulens.strength.inference import COVERAGE, INTERVAL_METHOD, FittedStrength
@@ -154,13 +153,15 @@ def _train(config: StrengthConfig, root: Path) -> TrainResult:
         ),
         "permutation_mae_mpa": permutation,
     }
-    model_dir.mkdir(exist_ok=True)
-    with TemporaryDirectory(dir=model_dir, prefix=".staging-") as directory:
-        staging = Path(directory)
+    with staging_directory(model_dir) as staging:
         joblib.dump(artifact, staging / MODEL_PATH, compress=3)
         fitted_id = sha256((staging / MODEL_PATH).read_bytes()).hexdigest()
-        write_json(staging / METADATA_PATH, {**metadata, "fitted_artifact_sha256": fitted_id})
-        write_json(staging / CV_SUMMARY_PATH, {**evidence, "fitted_artifact_sha256": fitted_id})
+        write_json_atomic(
+            staging / METADATA_PATH, {**metadata, "fitted_artifact_sha256": fitted_id}
+        )
+        write_json_atomic(
+            staging / CV_SUMMARY_PATH, {**evidence, "fitted_artifact_sha256": fitted_id}
+        )
         pd.DataFrame([_fold_record(x) for x in grouped + naive]).assign(
             fitted_artifact_sha256=fitted_id
         ).to_csv(staging / CV_FOLDS_PATH, index=False)

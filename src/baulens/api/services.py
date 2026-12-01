@@ -19,6 +19,7 @@ from baulens.api.models import (
     FeatureRange,
     StrengthModelInfo,
 )
+from baulens.artifacts import CURRENT_FILE, MANIFEST_FILE
 from baulens.config import ApiConfig
 from baulens.cracks.inference import CrackClassifier
 from baulens.schemas import ConcreteMix, StrengthPrediction
@@ -175,7 +176,7 @@ class CrackService:
 def load_strength(config: ApiConfig) -> StrengthService | Unavailable:
     """Load the strength model; public details never contain paths or exception text."""
     model_dir = config.strength_model_dir
-    if not (model_dir / "current.json").exists() and not (model_dir / "manifest.json").exists():
+    if not (model_dir / CURRENT_FILE).exists() and not (model_dir / MANIFEST_FILE).exists():
         logger.warning("no strength model at %s", model_dir)
         return Unavailable(f"no strength model published; {_STRENGTH_HINT}")
     try:
@@ -189,7 +190,7 @@ def load_strength(config: ApiConfig) -> StrengthService | Unavailable:
 def load_cracks(config: ApiConfig) -> CrackService | Unavailable:
     """Load the crack model; public details never contain paths or exception text."""
     model_dir = config.cracks_model_dir
-    if not (model_dir / "current.json").exists():
+    if not (model_dir / CURRENT_FILE).exists():
         logger.warning("no crack model at %s", model_dir)
         return Unavailable(f"no crack model published; {_CRACKS_HINT}")
     try:

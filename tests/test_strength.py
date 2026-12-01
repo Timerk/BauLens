@@ -1,7 +1,9 @@
 import json
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import joblib
 import numpy as np
 import pandas as pd
 import pytest
@@ -12,6 +14,9 @@ from sklearn.pipeline import Pipeline
 from threadpoolctl import threadpool_limits
 from typer.testing import CliRunner
 
+from baulens.artifacts import CURRENT_FILE as CURRENT_PATH
+from baulens.artifacts import MANIFEST_FILE as MANIFEST_PATH
+from baulens.artifacts import read_generation
 from baulens.cli import app
 from baulens.config import StrengthConfig, load_config
 from baulens.models import fetch_models, pack_models
@@ -19,11 +24,9 @@ from baulens.paths import project_path
 from baulens.schemas import ConcreteMix, StrengthPrediction
 from baulens.strength import evaluate, train
 from baulens.strength.artifacts import (
-    CURRENT_PATH,
     CV_FOLDS_PATH,
     CV_SUMMARY_PATH,
     FIT_FILES,
-    MANIFEST_PATH,
     METADATA_PATH,
     MODEL_PATH,
     publish_fit,
@@ -318,6 +321,71 @@ def test_failed_refit_preserves_old_bundle_and_mixed_sidecars_are_rejected(
     cv_path.write_text(json.dumps(cv), encoding="utf-8")
     with pytest.raises(ValueError, match="do not match the manifest"):
         evaluate(isolated_settings)
+
+
+@pytest.mark.parametrize("layout", ["generation", "pre_generation"])
+def test_loads_existing_strength_layout(
+    tmp_path: Path, settings: StrengthConfig, layout: str
+) -> None:
+    # Write both historical formats directly, independent of the current publisher.
+    model_dir = tmp_path / "strength" / "model"
+    generation_id = "a" * 32
+    directory = model_dir / "generations" / generation_id if layout == "generation" else model_dir
+    directory.mkdir(parents=True)
+
+    frame, _ = prepare_data(project_path(settings.data_path))
+    inputs = frame.loc[:, list(RAW_FEATURES)]
+    pipeline = Pipeline([("features", MixFeatures()), ("regressor", DummyRegressor())])
+    pipeline.fit(inputs, np.full(len(inputs), 40.0))
+    artifact = FittedStrength(
+        pipeline,
+        Candidate("Mean", True),
+        "existing-fit",
+        "checksum",
+        5.0,
+        {},
+        pipeline.named_steps["features"].transform(inputs).mean().to_numpy(),
+        split_partitions(frame, mix_groups(frame), settings),
+    )
+    model = directory / "pipeline.joblib"
+    joblib.dump(artifact, model, compress=3)
+    identity = {
+        "model_version": artifact.version,
+        "fitted_artifact_sha256": sha256(model.read_bytes()).hexdigest(),
+    }
+    metadata = directory / "metadata.json"
+    metadata.write_text(json.dumps({**identity, "model_name": "Mean"}), encoding="utf-8")
+    cv_root = directory if layout == "generation" else model_dir.parent
+    cv_summary = cv_root / "cv_summary.json"
+    cv_summary.write_text(json.dumps(identity), encoding="utf-8")
+    cv_folds = cv_root / "cv_folds.csv"
+    cv_folds.write_text("model,fold\nMean,0\n", encoding="utf-8")
+    files = (model, metadata, cv_summary, cv_folds)
+    manifest_root = directory if layout == "generation" else model_dir.parent
+    checksums = {
+        path.relative_to(manifest_root).as_posix(): sha256(path.read_bytes()).hexdigest()
+        for path in files
+    }
+    (directory / "manifest.json").write_text(
+        json.dumps(checksums, indent=2) + "\n", encoding="utf-8"
+    )
+    if layout == "generation":
+        (model_dir / "current.json").write_text(
+            json.dumps({"generations": [generation_id]}, indent=2) + "\n", encoding="utf-8"
+        )
+        resolved, verified = read_generation(model_dir, FIT_FILES)
+        assert resolved == directory
+        assert verified == {path.name: path.read_bytes() for path in files}
+
+    assert read_fit_files(model_dir, FIT_FILES) == {path.name: path.read_bytes() for path in files}
+    mix = ConcreteMix.model_validate(inputs.iloc[0].to_dict())
+    prediction = StrengthPredictor.load(model_dir).predict(mix)
+    assert prediction.model_version == "existing-fit"
+    assert prediction.point_mpa == pytest.approx(40.0)
+
+    metadata.write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="do not match the manifest"):
+        StrengthPredictor.load(model_dir)
 
 
 def test_report_describes_unstratified_split_and_missing_overflow_ratio(

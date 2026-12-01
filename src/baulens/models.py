@@ -25,8 +25,11 @@ from baulens.artifacts import (
     CURRENT_FILE,
     GENERATIONS_DIR,
     MANIFEST_FILE,
+    ArtifactError,
     current_generations,
+    generation_directory,
     generation_lock,
+    is_safe_artifact_name,
     staging_directory,
     write_json_atomic,
 )
@@ -135,15 +138,6 @@ def _read_metadata(path: Path) -> bytes:
     return data
 
 
-def _safe_name(name: str) -> bool:
-    # Flat names also exclude paths, alternate data streams and device names on Windows.
-    return (
-        re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", name) is not None
-        and not name.endswith(".")
-        and re.fullmatch(r"CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]", name.split(".")[0].upper()) is None
-    )
-
-
 def _regular_file(path: Path) -> bool:
     return not path.is_symlink() and path.is_file()
 
@@ -157,7 +151,7 @@ def _describe_generation(directory: Path, module: Module, generation_id: str) ->
     if (
         len(paths) >= MAX_FILES
         or len({name.casefold() for name in names}) != len(names)
-        or any(not _safe_name(path.name) or not _regular_file(path) for path in paths)
+        or any(not is_safe_artifact_name(path.name) or not _regular_file(path) for path in paths)
         or BUNDLE_METADATA in {name.casefold() for name in names}
     ):
         raise BundleError(f"unsafe files in {module} generation {generation_id}")
@@ -181,7 +175,7 @@ def _describe_generation(directory: Path, module: Module, generation_id: str) ->
     if module == "cracks":
         from baulens.cracks.metadata import ModelMetadata
 
-        cracks = ModelMetadata.parse(metadata)
+        cracks = ModelMetadata.parse(metadata, source=directory / METADATA_PATH)
         if cracks.weights_sha256 != checksums["model.pt"]:
             raise BundleError("model.pt does not match metadata weights_sha256")
         if cracks.onnx.get("sha256") != checksums.get("model.onnx"):
@@ -333,7 +327,10 @@ def pack_models(
                 ids = current_generations(model_dir)
                 if not ids:
                     raise BundleError(f"no published {module} generation in {model_dir}")
-                directory = model_dir / GENERATIONS_DIR / ids[0]
+                try:
+                    directory = generation_directory(model_dir, ids[0])
+                except ArtifactError as error:
+                    raise BundleError(str(error)) from error
                 manifest = _describe_generation(directory, module, ids[0])
                 _check_release_paths(directory, manifest)
                 asset = _asset_name(module)
@@ -429,7 +426,7 @@ def _extract_entries(archive: ZipFile, staging: Path) -> None:
         mode = stat.S_IFMT(entry.external_attr >> 16)
         if (
             name != entry.filename
-            or not _safe_name(name)
+            or not is_safe_artifact_name(name)
             or name.casefold() in seen
             or mode not in (0, stat.S_IFREG)
             or entry.external_attr & 0x10  # DOS directory flag

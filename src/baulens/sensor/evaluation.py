@@ -16,7 +16,7 @@ import pandas as pd
 from filelock import FileLock
 from threadpoolctl import threadpool_limits  # type: ignore[import-untyped]
 
-from baulens.artifacts import read_generation, write_json_atomic
+from baulens.artifacts import atomic_file, read_generation, write_json_atomic
 from baulens.config import SensorConfig
 from baulens.paths import project_path
 from baulens.sensor.detectors import Candidate
@@ -50,7 +50,6 @@ from baulens.sensor.training import (
     run_identity,
     test_period_files,
 )
-from baulens.strength.artifacts import atomic_file
 
 THRESHOLD_TOLERANCE = 1e-9
 EXTREME_FACTOR = 10.0

@@ -4,7 +4,9 @@ import hashlib
 import io
 import json
 import shutil
+import subprocess
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -65,6 +67,75 @@ def smoke_run(tmp_path_factory: pytest.TempPathFactory) -> SmokeRun:
     return SmokeRun(load_config(config_path, CracksConfig), config_path, data_dir, outputs)
 
 
+def test_cracks_train_reports_linked_generations(
+    tmp_path: Path, tiny_crack_images: Path, link_directory: Callable[[Path, Path], None]
+) -> None:
+    settings = load_config(Path("configs/smoke/cracks.yaml"), CracksConfig).model_copy(
+        update={"data_dir": tiny_crack_images, "artifacts_dir": tmp_path / "artifacts"}
+    )
+    config = tmp_path / "cracks.yaml"
+    config.write_text(yaml.safe_dump(settings.model_dump(mode="json")), encoding="utf-8")
+    model_dir = settings.artifacts_dir / "model"
+    model_dir.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link_directory(model_dir / "generations", outside)
+
+    result = runner.invoke(app, ["cracks", "train", "--config", str(config)])
+
+    assert result.exit_code == 1
+    errors = [
+        line for line in result.stderr.splitlines() if line.startswith("Cracks training error")
+    ]
+    assert errors == [
+        f"Cracks training error: unsafe generations directory {model_dir.resolve() / 'generations'}"
+    ]
+    assert "Traceback" not in result.output
+    assert not list(outside.iterdir())
+    assert not (model_dir / "current.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("command", "prefix"),
+    [
+        ("evaluate", "Evaluation refused"),
+        ("export", "Export error"),
+        ("benchmark", "Benchmark refused"),
+        ("migrate", "Migration refused"),
+    ],
+)
+@pytest.mark.parametrize("metadata", [b"{", b'{"model_name":null}'])
+def test_cracks_cli_reports_invalid_metadata(
+    tmp_path: Path, command: str, prefix: str, metadata: bytes
+) -> None:
+    config = tmp_path / "cracks.yaml"
+    root = tmp_path.resolve() / "artifacts"
+    settings = load_config(Path("configs/smoke/cracks.yaml"), CracksConfig).model_copy(
+        update={"artifacts_dir": root}
+    )
+    config.write_text(yaml.safe_dump(settings.model_dump(mode="json")), encoding="utf-8")
+    model_dir = root / "model"
+    if command == "migrate":
+        model_dir.mkdir(parents=True)
+        directory = model_dir
+        (directory / "metadata.json").write_bytes(metadata)
+        (directory / "model.pt").write_bytes(b"weights")
+    else:
+        with artifacts.staging_directory(model_dir) as staging:
+            (staging / "metadata.json").write_bytes(metadata)
+            (staging / "model.pt").write_bytes(b"weights")
+            (staging / "model.onnx").write_bytes(b"graph")
+            directory = artifacts.publish_generation(staging, model_dir)
+
+    result = runner.invoke(app, ["cracks", command, "--config", str(config)])
+
+    assert result.exit_code == 1
+    assert result.stderr.splitlines() == [
+        f"{prefix}: invalid cracks metadata in {directory / 'metadata.json'}"
+    ]
+    assert "Traceback" not in result.output
+
+
 @pytest.mark.smoke
 def test_split_is_grouped_and_complete(smoke_run: SmokeRun) -> None:
     leakage = smoke_run.outputs["split"]
@@ -120,6 +191,33 @@ def test_benchmark_covers_both_backends(smoke_run: SmokeRun) -> None:
         ("onnx", 1),
         ("onnx", 32),
     }
+
+
+@pytest.mark.parametrize(
+    ("stderr", "detail"),
+    [
+        (
+            "Traceback (most recent call last):\n"
+            "  worker stack frame\n"
+            "baulens.artifacts.ArtifactError: cannot read metadata.json\n\n",
+            "baulens.artifacts.ArtifactError: cannot read metadata.json",
+        ),
+        (None, "exit status 1"),
+    ],
+)
+def test_benchmark_cli_reports_worker_failure(
+    smoke_run: SmokeRun, monkeypatch: pytest.MonkeyPatch, stderr: str | None, detail: str
+) -> None:
+    def failed_worker(command: list[str], **kwargs: object) -> None:
+        assert command[1:3] == ["-m", "baulens.cracks.benchmark"]
+        raise subprocess.CalledProcessError(1, command, stderr=stderr)
+
+    monkeypatch.setattr("baulens.cracks.benchmark.subprocess.run", failed_worker)
+    result = runner.invoke(app, ["cracks", "benchmark", "--config", str(smoke_run.config_path)])
+
+    assert result.exit_code == 1
+    assert result.stderr.splitlines() == [f"Benchmark refused: torch worker failed: {detail}"]
+    assert "Traceback" not in result.output
 
 
 @pytest.mark.smoke
