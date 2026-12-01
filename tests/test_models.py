@@ -19,6 +19,7 @@ from typer.testing import CliRunner
 
 from baulens import models, models_cli
 from baulens.artifacts import MANIFEST_FILE
+from baulens.artifacts import write_json_atomic as write_json
 from baulens.cli import app
 from baulens.config import load_config
 from baulens.models import BundleError, ReleaseManifest, fetch_models, pack_models
@@ -28,7 +29,6 @@ from baulens.strength.artifacts import (
     METADATA_PATH,
     MODEL_PATH,
     publish_fit,
-    write_json,
 )
 
 

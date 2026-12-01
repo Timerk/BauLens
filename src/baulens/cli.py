@@ -102,7 +102,7 @@ def strength_train(
 
     try:
         result = train(load_config(config, StrengthConfig))
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, ArtifactError) as error:
         typer.echo(f"Strength training error: {error}", err=True)
         raise typer.Exit(code=1) from error
     typer.echo(

@@ -14,9 +14,9 @@ import pandas as pd
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
+from baulens.artifacts import atomic_file
 from baulens.config import SensorPeriods
 from baulens.sensor.features import HEALTHY, TEMPERATURE
-from baulens.strength.artifacts import atomic_file
 
 WINNER_COLOR = "#257de0"
 REFERENCE_COLOR = "#f47230"

@@ -27,6 +27,7 @@ from baulens.artifacts import (
     MANIFEST_FILE,
     current_generations,
     generation_lock,
+    is_safe_artifact_name,
     staging_directory,
     write_json_atomic,
 )
@@ -135,15 +136,6 @@ def _read_metadata(path: Path) -> bytes:
     return data
 
 
-def _safe_name(name: str) -> bool:
-    # Flat names also exclude paths, alternate data streams and device names on Windows.
-    return (
-        re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", name) is not None
-        and not name.endswith(".")
-        and re.fullmatch(r"CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]", name.split(".")[0].upper()) is None
-    )
-
-
 def _regular_file(path: Path) -> bool:
     return not path.is_symlink() and path.is_file()
 
@@ -157,7 +149,7 @@ def _describe_generation(directory: Path, module: Module, generation_id: str) ->
     if (
         len(paths) >= MAX_FILES
         or len({name.casefold() for name in names}) != len(names)
-        or any(not _safe_name(path.name) or not _regular_file(path) for path in paths)
+        or any(not is_safe_artifact_name(path.name) or not _regular_file(path) for path in paths)
         or BUNDLE_METADATA in {name.casefold() for name in names}
     ):
         raise BundleError(f"unsafe files in {module} generation {generation_id}")
@@ -429,7 +421,7 @@ def _extract_entries(archive: ZipFile, staging: Path) -> None:
         mode = stat.S_IFMT(entry.external_attr >> 16)
         if (
             name != entry.filename
-            or not _safe_name(name)
+            or not is_safe_artifact_name(name)
             or name.casefold() in seen
             or mode not in (0, stat.S_IFREG)
             or entry.external_attr & 0x10  # DOS directory flag
