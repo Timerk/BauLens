@@ -34,7 +34,7 @@ def test_ask_is_disabled_in_replay_mode(monkeypatch: pytest.MonkeyPatch) -> None
 def test_a_changed_test_question_is_refused(tmp_path: Path) -> None:
     config = Path("configs/retrieval.yaml").read_text(encoding="utf-8")
     edited = tmp_path / "retrieval.yaml"
-    edited.write_text(config.replace("test_sha256: b06e", "test_sha256: 0000"), encoding="utf-8")
+    edited.write_text(config.replace("test_sha256: 0993", "test_sha256: 0000"), encoding="utf-8")
     result = runner.invoke(app, ["retrieval", "answer", "--config", str(edited)])
     assert result.exit_code == 2
     assert "frozen test questions changed" in result.stderr

@@ -3,8 +3,9 @@
 seed: 42
 artifacts_dir: artifacts/retrieval
 questions_path: data/retrieval/questions.yaml
-# SHA-256 of the frozen test questions (baulens.retrieval.questions.test_digest).
-test_sha256: b06e1fc3067e8ff62ea1b952e6a5a1ece6b70ec104ba013801bbddb6529436db
+# SHA-256 of the frozen test questions: text, answerability, reference answer and gold
+# passages (baulens.retrieval.questions.frozen_test_digest).
+test_sha256: 0993d180d26294ab93386395801ce7ac499b2f17fc4775ae9412777b4db21719
 chunking: {max_chars: 600, min_chars: 150}  # frozen
 tune_chunking:
   - {max_chars: 600, min_chars: 150}

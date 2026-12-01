@@ -96,9 +96,9 @@ def unresolved_evidence(questions: Sequence[Question], chunks: Sequence[Chunk]) 
 
 
 def frozen_test_digest(questions: Sequence[Question]) -> str:
-    """SHA-256 of the test questions (text, answerability, evidence); pins the frozen test set."""
+    """SHA-256 of the test questions (text, answerability, reference, evidence): the frozen set."""
     payload = [
-        question.model_dump(mode="json", exclude={"reference"})
+        question.model_dump(mode="json")
         for question in sorted(questions, key=lambda question: question.id)
         if question.split == "test"
     ]

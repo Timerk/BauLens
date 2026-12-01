@@ -2,7 +2,7 @@
 seed: 42
 artifacts_dir: artifacts/retrieval
 questions_path: tests/fixtures/retrieval/questions.yaml
-test_sha256: e11d201429021839e5e6130b50957f30bcf8e4fe3733a7a930b3b10374733818
+test_sha256: 0600da8c56ec2bb81e7ff73e7fe1bc525b7c50f487e4f53784c670c140427eb1
 chunking: {max_chars: 200, min_chars: 40}
 tune_chunking:
   - {max_chars: 200, min_chars: 40}
