@@ -24,7 +24,7 @@ import shutil
 import stat
 import tempfile
 from collections.abc import Iterator, Mapping, Sequence, Set
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
@@ -176,8 +176,11 @@ def _publish_locked(staging: Path, model_dir: Path, keep: int, previous: list[st
     try:
         write_json_atomic(model_dir / CURRENT_FILE, {"generations": retained})
     except BaseException:
-        if not _is_link(destination):
-            shutil.rmtree(destination, ignore_errors=True)
+        # Replacement may have succeeded before the exception. Keep the new directory
+        # if the pointer references it or the pointer cannot be verified.
+        with suppress(ArtifactError, OSError):
+            if generation not in current_generations(model_dir) and not _is_link(destination):
+                shutil.rmtree(destination, ignore_errors=True)
         raise
     for old in generations.iterdir():
         if (
