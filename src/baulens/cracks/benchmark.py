@@ -28,6 +28,10 @@ BACKENDS = ("torch", "onnx")
 BATCH_SIZES = (1, 32)
 
 
+class BenchmarkError(RuntimeError):
+    """A benchmark subprocess failed."""
+
+
 @dataclass(frozen=True)
 class BenchmarkResult:
     cpu: str
@@ -130,14 +134,20 @@ def benchmark(config: CracksConfig) -> BenchmarkResult:
             "--iterations",
             str(config.benchmark_iterations),
         ]
-        completed = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            check=True,
-            cwd=PROJECT_ROOT,
-            env=os.environ | {"PYTHONIOENCODING": "utf-8"},
-        )
+        try:
+            completed = subprocess.run(
+                command,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                check=True,
+                cwd=PROJECT_ROOT,
+                env=os.environ | {"PYTHONIOENCODING": "utf-8"},
+            )
+        except subprocess.CalledProcessError as error:
+            lines = (error.stderr or "").strip().splitlines()
+            detail = lines[-1][-500:] if lines else f"exit status {error.returncode}"
+            raise BenchmarkError(f"{backend} worker failed: {detail}") from error
         runs.extend(json.loads(completed.stdout.strip().splitlines()[-1]))
     result = BenchmarkResult(
         cpu=cpu_name(),

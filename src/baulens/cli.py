@@ -241,12 +241,12 @@ def cracks_migrate(config: CracksConfigOption = DEFAULT_CRACKS_CONFIG) -> None:
 @cracks_app.command("benchmark")
 def cracks_benchmark(config: CracksConfigOption = DEFAULT_CRACKS_CONFIG) -> None:
     """Benchmark CPU inference latency of PyTorch and ONNX Runtime."""
-    from baulens.cracks.benchmark import benchmark
+    from baulens.cracks.benchmark import BenchmarkError, benchmark
     from baulens.cracks.metadata import TrainingDataMismatchError
 
     try:
         result = benchmark(_cracks_config(config))
-    except (TrainingDataMismatchError, ArtifactError) as error:
+    except (BenchmarkError, TrainingDataMismatchError, ArtifactError) as error:
         typer.echo(f"Benchmark refused: {error}", err=True)
         raise typer.Exit(code=1) from error
     _echo_json(asdict(result))

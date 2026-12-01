@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import shutil
+import subprocess
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -190,6 +191,33 @@ def test_benchmark_covers_both_backends(smoke_run: SmokeRun) -> None:
         ("onnx", 1),
         ("onnx", 32),
     }
+
+
+@pytest.mark.parametrize(
+    ("stderr", "detail"),
+    [
+        (
+            "Traceback (most recent call last):\n"
+            "  worker stack frame\n"
+            "baulens.artifacts.ArtifactError: cannot read metadata.json\n\n",
+            "baulens.artifacts.ArtifactError: cannot read metadata.json",
+        ),
+        (None, "exit status 1"),
+    ],
+)
+def test_benchmark_cli_reports_worker_failure(
+    smoke_run: SmokeRun, monkeypatch: pytest.MonkeyPatch, stderr: str | None, detail: str
+) -> None:
+    def failed_worker(command: list[str], **kwargs: object) -> None:
+        assert command[1:3] == ["-m", "baulens.cracks.benchmark"]
+        raise subprocess.CalledProcessError(1, command, stderr=stderr)
+
+    monkeypatch.setattr("baulens.cracks.benchmark.subprocess.run", failed_worker)
+    result = runner.invoke(app, ["cracks", "benchmark", "--config", str(smoke_run.config_path)])
+
+    assert result.exit_code == 1
+    assert result.stderr.splitlines() == [f"Benchmark refused: torch worker failed: {detail}"]
+    assert "Traceback" not in result.output
 
 
 @pytest.mark.smoke
