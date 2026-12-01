@@ -87,11 +87,15 @@ class RankingRecord(BaseModel):
 
 
 class RankingStore:
-    """Recorded dense candidate lists, one JSON line per index, model and question."""
+    """Recorded dense candidate lists, one JSON line per index, model, question and query.
+
+    The query hash is part of the key, so an edited question never reuses the ranking of
+    its old text.
+    """
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        self._records: dict[tuple[str, str, str], RankingRecord] = {}
+        self._records: dict[tuple[str, str, str, str], RankingRecord] = {}
         if path.exists():
             with path.open(encoding="utf-8") as handle:
                 for line in handle:
@@ -100,8 +104,13 @@ class RankingStore:
                         self._records[self._key(record)] = record
 
     @staticmethod
-    def _key(record: RankingRecord) -> tuple[str, str, str]:
-        return (record.index_digest, record.embedding_model, record.question_id)
+    def _key(record: RankingRecord) -> tuple[str, str, str, str]:
+        return (
+            record.index_digest,
+            record.embedding_model,
+            record.question_id,
+            record.query_sha256,
+        )
 
     def __len__(self) -> int:
         return len(self._records)
@@ -110,8 +119,8 @@ class RankingStore:
         return list(self._records.values())
 
     def get(self, digest: str, model: str, question_id: str, query: str) -> Ranking | None:
-        record = self._records.get((digest, model, question_id))
-        if record is None or record.query_sha256 != query:
+        record = self._records.get((digest, model, question_id, query))
+        if record is None:
             return None
         return [(chunk_id, score) for chunk_id, score in record.ranking]
 
@@ -119,12 +128,21 @@ class RankingStore:
         """Add a new ranking; a recorded one is never replaced."""
         self._records.setdefault(self._key(record), record)
 
-    def save(self) -> None:
+    def text(self) -> str:
         ordered = sorted(
             self._records.values(),
-            key=lambda r: (r.chunking, r.embedding_model, r.question_id, r.index_digest),
+            key=lambda r: (
+                r.chunking,
+                r.embedding_model,
+                r.question_id,
+                r.index_digest,
+                r.query_sha256,
+            ),
         )
-        write_text_atomic(self.path, "".join(r.model_dump_json() + "\n" for r in ordered))
+        return "".join(r.model_dump_json() + "\n" for r in ordered)
+
+    def save(self) -> None:
+        write_text_atomic(self.path, self.text())
 
 
 def bm25_candidates(index: Index, questions: Sequence[Question], limit: int) -> dict[str, Ranking]:
@@ -170,6 +188,12 @@ class DenseSearch:
                     f"({self.index.chunking.label})"
                 )
             return ranking[:limit]
+        if record:
+            # A recorded ranking is used as recorded, so replies recorded now are made against
+            # exactly the ranking that replay will serve.
+            stored = self.store.get(self.index.digest, self.embedding.name, question_id, query)
+            if stored is not None:
+                return stored[:limit]
         dense, _ = self._dense_index()
         vector = self.embedder.embed([self.embedding.query_prefix + text])  # not cached
         ranking = [(chunk_id, round(score, 6)) for chunk_id, score in dense.search(vector, limit)]
