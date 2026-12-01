@@ -426,31 +426,46 @@ def test_resumable_training_matches_uninterrupted_run(
             "resumable": True,
         }
     )
+    checkpoint = config.artifacts_dir / "training_checkpoint.pt"
+    staging = checkpoint.with_name("training_checkpoint.pt.staging")
     save = train_module._save_checkpoint
     final_states: dict[Path, train_module.Checkpoint] = {}
-    interrupted = False
+    original = b""
 
     def capture_checkpoint(path: Path, state: train_module.Checkpoint) -> None:
-        nonlocal interrupted
-        save(path, state)
+        nonlocal original
         epoch = len(state["history"])
-        if epoch == 2 and path.parent == config.artifacts_dir and not interrupted:
-            interrupted = True
-            raise InterruptedError("simulated interruption")
+        if epoch == 3 and path == checkpoint and not original:
+            original = checkpoint.read_bytes()
+            files_before_write = set(path.parent.iterdir())
+
+            def partial_save(_state: train_module.Checkpoint, destination: Path) -> None:
+                assert destination == staging
+                destination.write_bytes(b"partial checkpoint")
+                assert set(path.parent.iterdir()) == files_before_write | {staging}
+                raise InterruptedError("simulated interruption")
+
+            with monkeypatch.context() as write_patch:
+                write_patch.setattr(torch, "save", partial_save)
+                save(path, state)
+        else:
+            save(path, state)
         if epoch == 3:
+            assert not path.with_name(staging.name).exists()
             final_states[path.parent] = torch.load(path, map_location="cpu", weights_only=True)
 
     monkeypatch.setattr(train_module, "_save_checkpoint", capture_checkpoint)
-    with pytest.raises(InterruptedError):
+    with pytest.raises(InterruptedError, match="simulated interruption"):
         train_module.train(config)
-    checkpoint = config.artifacts_dir / "training_checkpoint.pt"
-    original = checkpoint.read_bytes()
+    assert checkpoint.read_bytes() == original
     state: train_module.Checkpoint = torch.load(io.BytesIO(original), weights_only=True)
 
     with FileLock(str(config.artifacts_dir / ".cracks-training.lock")), pytest.raises(Timeout):
         train_module.train(config)
+    assert staging.read_bytes() == b"partial checkpoint"
     with pytest.raises(ValueError, match=r"checkpoint does not match.*config"):
         train_module.train(config.model_copy(update={"batch_size": 4}))
+    assert not staging.exists()
 
     torch.save(state | {"format_version": -1}, checkpoint)
     with pytest.raises(ValueError, match="Unsupported training checkpoint format"):
@@ -476,10 +491,14 @@ def test_resumable_training_matches_uninterrupted_run(
             train_module.train(config)
     manifest.write_bytes(original_manifest)
 
+    staging.write_bytes(b"partial checkpoint")
     resumed = train_module.train(config)
     control_config = config.model_copy(update={"artifacts_dir": tmp_path / "uninterrupted"})
+    control_config.artifacts_dir.mkdir()
+    (control_config.artifacts_dir / staging.name).write_bytes(original)
     uninterrupted = train_module.train(control_config)
     assert not checkpoint.exists()
+    assert not staging.exists()
     assert resumed.epochs_run == uninterrupted.epochs_run == 3
     assert resumed.best_epoch == uninterrupted.best_epoch
     assert resumed.best_val_loss == uninterrupted.best_val_loss

@@ -360,8 +360,9 @@ those verified bytes. A crash before the pointer switch leaves the previous gene
 Tests cover a failed pointer write, a failed parity check, and swapped weights or graphs. All
 commands also refuse to run when the current data or split checksums differ from those recorded
 at training. M3 training writes best-so-far weights to `checkpoint_in_progress.pt`. Resumable
-runs save training state in `training_checkpoint.pt` under a per-run training lock. Inference
-reads published generations.
+runs stage training state in `training_checkpoint.pt.staging` and atomically replace
+`training_checkpoint.pt` under a per-run training lock. Training discards leftover staging
+files at startup and resumes from `training_checkpoint.pt`. Inference reads published generations.
 
 | Check | Result |
 | --- | --- |

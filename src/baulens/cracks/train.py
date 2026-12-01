@@ -12,7 +12,6 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from typing import Any, TypedDict
 
 import pandas as pd
@@ -155,14 +154,16 @@ class Checkpoint(TypedDict):
     elapsed: float
 
 
+def _checkpoint_staging_path(path: Path) -> Path:
+    return path.with_name(f"{path.name}.staging")
+
+
 def _save_checkpoint(path: Path, state: Checkpoint) -> None:
-    with NamedTemporaryFile(dir=path.parent, delete=False) as output:
-        staged = Path(output.name)
-    try:
-        torch.save(state, staged)
-        staged.replace(path)
-    finally:
-        staged.unlink(missing_ok=True)
+    """Atomically replace a checkpoint while the caller holds the run lock."""
+    staged = _checkpoint_staging_path(path)
+    staged.unlink(missing_ok=True)
+    torch.save(state, staged)
+    staged.replace(path)
 
 
 @dataclass(frozen=True)
@@ -248,6 +249,8 @@ def train(config: CracksConfig) -> TrainResult:
 
 def _train(config: CracksConfig, paths: RunPaths) -> TrainResult:
     started = time.perf_counter()
+    checkpoint_path = paths.root / "training_checkpoint.pt"
+    _checkpoint_staging_path(checkpoint_path).unlink(missing_ok=True)
     git_sha, git_dirty = git_revision()  # the code that trains, not the HEAD at the end
     source_fingerprint = _source_fingerprint()
     device = configure_runtime(config)
@@ -258,7 +261,6 @@ def _train(config: CracksConfig, paths: RunPaths) -> TrainResult:
         manifest[manifest["split"] == "train"], config.train_fraction, config.seed
     )
     val_frame = manifest[manifest["split"] == "val"]
-    checkpoint_path = paths.root / "training_checkpoint.pt"
     run_identity: RunIdentity = {
         "config": config.model_dump(mode="json"),
         "data_checksum": data_checksum(manifest),
