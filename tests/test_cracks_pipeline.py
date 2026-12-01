@@ -94,6 +94,47 @@ def test_cracks_train_reports_linked_generations(
     assert not (model_dir / "current.json").exists()
 
 
+@pytest.mark.parametrize(
+    ("command", "prefix"),
+    [
+        ("evaluate", "Evaluation refused"),
+        ("export", "Export error"),
+        ("benchmark", "Benchmark refused"),
+        ("migrate", "Migration refused"),
+    ],
+)
+@pytest.mark.parametrize("metadata", [b"{", b'{"model_name":null}'])
+def test_cracks_cli_reports_invalid_metadata(
+    tmp_path: Path, command: str, prefix: str, metadata: bytes
+) -> None:
+    config = tmp_path / "cracks.yaml"
+    root = tmp_path.resolve() / "artifacts"
+    settings = load_config(Path("configs/smoke/cracks.yaml"), CracksConfig).model_copy(
+        update={"artifacts_dir": root}
+    )
+    config.write_text(yaml.safe_dump(settings.model_dump(mode="json")), encoding="utf-8")
+    model_dir = root / "model"
+    if command == "migrate":
+        model_dir.mkdir(parents=True)
+        directory = model_dir
+        (directory / "metadata.json").write_bytes(metadata)
+        (directory / "model.pt").write_bytes(b"weights")
+    else:
+        with artifacts.staging_directory(model_dir) as staging:
+            (staging / "metadata.json").write_bytes(metadata)
+            (staging / "model.pt").write_bytes(b"weights")
+            (staging / "model.onnx").write_bytes(b"graph")
+            directory = artifacts.publish_generation(staging, model_dir)
+
+    result = runner.invoke(app, ["cracks", command, "--config", str(config)])
+
+    assert result.exit_code == 1
+    assert result.stderr.splitlines() == [
+        f"{prefix}: invalid cracks metadata in {directory / 'metadata.json'}"
+    ]
+    assert "Traceback" not in result.output
+
+
 @pytest.mark.smoke
 def test_split_is_grouped_and_complete(smoke_run: SmokeRun) -> None:
     leakage = smoke_run.outputs["split"]

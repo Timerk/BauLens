@@ -52,7 +52,7 @@ def migrate_legacy(config: CracksConfig) -> dict[str, Any]:
         raise LegacyMigrationError(f"no unpublished legacy checkpoint in {paths.model_dir}")
     weights_path, metadata_path = legacy
     weights = weights_path.read_bytes()
-    metadata = ModelMetadata.parse(metadata_path.read_bytes())
+    metadata = ModelMetadata.parse(metadata_path.read_bytes(), source=metadata_path)
     manifest = ensure_splits(config)
     verify_training_data(metadata, manifest, config)
 

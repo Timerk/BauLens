@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from baulens.artifacts import (
     ArtifactError,
@@ -75,8 +75,11 @@ class ModelMetadata(BaseModel):
     config: dict[str, Any] = Field(default_factory=dict)
 
     @classmethod
-    def parse(cls, content: bytes) -> "ModelMetadata":
-        return cls.model_validate_json(content)
+    def parse(cls, content: bytes, *, source: str | Path = METADATA_FILE) -> "ModelMetadata":
+        try:
+            return cls.model_validate_json(content)
+        except ValidationError as error:
+            raise ArtifactError(f"invalid cracks metadata in {source}") from error
 
     def dump(self) -> bytes:
         training = self.training.copy()
@@ -106,7 +109,7 @@ def load_published(model_dir: Path, *, require_onnx: bool = False) -> PublishedM
     """
     names = [MODEL_FILE, METADATA_FILE, *([ONNX_FILE] if require_onnx else [])]
     directory, files = read_generation(model_dir, names, optional=[ONNX_FILE])
-    metadata = ModelMetadata.parse(files[METADATA_FILE])
+    metadata = ModelMetadata.parse(files[METADATA_FILE], source=directory / METADATA_FILE)
     if metadata.weights_sha256 != sha256(files[MODEL_FILE]).hexdigest():
         raise ArtifactError(f"{MODEL_FILE} in {directory} does not match metadata weights_sha256")
     graph = files.get(ONNX_FILE)

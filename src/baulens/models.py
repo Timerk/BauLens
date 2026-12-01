@@ -175,7 +175,7 @@ def _describe_generation(directory: Path, module: Module, generation_id: str) ->
     if module == "cracks":
         from baulens.cracks.metadata import ModelMetadata
 
-        cracks = ModelMetadata.parse(metadata)
+        cracks = ModelMetadata.parse(metadata, source=directory / METADATA_PATH)
         if cracks.weights_sha256 != checksums["model.pt"]:
             raise BundleError("model.pt does not match metadata weights_sha256")
         if cracks.onnx.get("sha256") != checksums.get("model.onnx"):
