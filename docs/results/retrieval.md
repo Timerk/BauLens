@@ -10,7 +10,7 @@ chunk; everything else is delivered as a refusal. The architecture decision is i
 
 | | |
 | --- | --- |
-| Corpus | 37 German Wikipedia articles (concrete, cement, binders, reinforcement, special concretes, masonry, testing, damage), raw wikitext pinned by revision ID and SHA-256 in [`configs/datasets.yaml`](../../configs/datasets.yaml); 432,000 characters after cleaning; licence CC BY-SA 4.0 ([attribution](../../DATA_LICENSES.md)) |
+| Corpus | 37 German Wikipedia articles (concrete, cement, binders, reinforcement, special concretes, masonry, testing, damage), raw wikitext pinned by revision ID and SHA-256 in [`configs/datasets.yaml`](../../configs/datasets.yaml); 432,000 characters after cleaning; text licensed CC BY-SA 3.0 or 4.0 by edit date: Wikipedia moved to 4.0 on 7 June 2023, and a pinned revision can contain text from both periods ([attribution](../../DATA_LICENSES.md)) |
 | Questions | 60 German questions in [`data/retrieval/questions.yaml`](../../data/retrieval/questions.yaml), written from the cleaned documents before any retrieval run: 50 answerable, each with one or two verbatim gold quotes, and 10 unanswerable (plausible for the domain, absence checked by searching the corpus; several are near misses, for example the number of cement *works* is in the corpus but the number of sand-lime brick works is not) |
 | Split | Stratified by answerability, seed 42: dev 18 (15 + 3), test 42 (35 + 7). The test portion is frozen: the SHA-256 of its question texts, answerability flags, reference answers and gold passages is pinned in [`configs/retrieval.yaml`](../../configs/retrieval.yaml), and both the CLI and a test refuse a changed test set. The file has one commit, made before any retrieval run |
 | Relevance | A chunk is relevant if it contains a gold quote (whitespace-normalised). Five questions accept either of two passages (the same fact in two articles); one (q26) needs two passages and counts as found if either is retrieved |
@@ -225,22 +225,27 @@ _Post-hoc re-check: checker v2 applied to the final recorded reply of each quest
 
 | Model | Split | Delivered (v1, recorded) | Delivered texts that fail v2 | v1 rejections whose last draft passes v2 | Answers to unanswerable questions passing v2 |
 | --- | --- | ---: | --- | --- | ---: |
-| gemma3:4b | dev | 17 | 0 (-) | 0 (-) | 2 |
-| gemma3:4b | test | 33 | 0 (-) | 1 (q23) | 0 |
+| gemma3:4b | dev | 17 | 1 (q58) | 0 (-) | 1 |
+| gemma3:4b | test | 33 | 2 (q07, q41) | 1 (q23) | 0 |
 | qwen2.5:3b | dev | 16 | 0 (-) | 0 (-) | 2 |
 | qwen2.5:3b | test | 39 | 0 (-) | 0 (-) | 4 |
-| llama3.2:3b | dev | 17 | 0 (-) | 0 (-) | 3 |
+| llama3.2:3b | dev | 17 | 1 (q58) | 0 (-) | 2 |
 | llama3.2:3b | test | 40 | 0 (-) | 0 (-) | 5 |
 <!-- answers-recheck:end -->
 
-The re-check rejects none of the delivered answers and would accept q23 (`gemma3:4b`, test).
-v2 does not change the main weakness: every delivered answer to an unanswerable question
-still passes, because its numbers occur in a cited chunk.
+On test, v2 would reject two delivered `gemma3:4b` answers, q07 and q41. Both attach a unit to
+a number that the cited table gives without one, and both were reviewed as partly correct.
+It would accept q23, whose source spells the unit out ("20 Newton pro Quadratmillimeter").
+On dev it would reject q58 for `gemma3:4b` and `llama3.2:3b`; both answers give the XD cover
+values for the unanswerable XF4 question. v2 does not change the main weakness: all other
+delivered answers to unanswerable questions still pass (test: 0, 4 and 5 of 7 for the three
+models): their numbers occur with the same unit in a cited chunk, or they contain no number
+at all.
 
 ### Examples
 
-The quoted answers are model output derived from CC BY-SA 4.0 Wikipedia text
-([attribution](../../DATA_LICENSES.md)).
+The quoted answers are model output adapted from Wikipedia text and distributed under
+CC BY-SA 4.0 ([attribution](../../DATA_LICENSES.md)).
 
 | Question | Model | Outcome | Delivered or rejected text (shortened) |
 | --- | --- | --- | --- |

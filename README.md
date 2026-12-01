@@ -127,7 +127,7 @@ accelerometer as a lead to check, not a demonstrated fault.
 ### Document retrieval
 
 The retrieval module answers German questions from 37 Wikipedia articles on building
-materials (CC BY-SA 4.0, pinned by revision). It retrieves chunks with BM25, `bge-m3`
+materials (CC BY-SA 3.0 or 4.0 by edit date, pinned by revision). It retrieves chunks with BM25, `bge-m3`
 embeddings or both, and a local model answers with citations. A fail-closed checker delivers
 an answer only if every cited chunk was retrieved and every number appears in a cited chunk;
 everything else becomes a refusal. The evaluation used 60 hand-written questions, 10 of them
@@ -301,9 +301,9 @@ milestone pull requests document review rounds and follow-up changes, for exampl
 BauLens uses the [UCI Concrete Compressive Strength](https://doi.org/10.24432/C5PK67) workbook
 and [Concrete Crack Images for Classification](https://doi.org/10.17632/5y9wdsg2zt.2), both under
 CC BY 4.0, the monthly metafiles of the [LUMO monitoring dataset](https://doi.org/10.25835/0027803)
-under CC BY 3.0, and 37 German Wikipedia articles under CC BY-SA 4.0 for the retrieval module.
-[DATA_LICENSES.md](DATA_LICENSES.md) and [NOTICE](NOTICE) credit the sources, the
-redistributed test fixture and the dashboard example images. The full datasets are downloaded
+under CC BY 3.0, and 37 German Wikipedia articles under CC BY-SA 3.0 or 4.0 (by edit date)
+for the retrieval module. [DATA_LICENSES.md](DATA_LICENSES.md) and [NOTICE](NOTICE) credit
+the sources, the redistributed test fixture and the dashboard example images. The full datasets are downloaded
 separately. The code is under the [MIT licence](LICENSE).
 
 The release bundles contain models trained on those datasets. The crack model starts from
