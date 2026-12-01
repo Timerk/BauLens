@@ -126,6 +126,19 @@ def current_generations(model_dir: Path) -> list[str]:
     return list(ids)
 
 
+def generation_directory(model_dir: Path, generation_id: str) -> Path:
+    """Locate a generation without following links at either directory level."""
+    if not _is_generation_id(generation_id):
+        raise ArtifactError(f"invalid generation ID: {generation_id}")
+    generations = model_dir / GENERATIONS_DIR
+    if _is_link(generations):
+        raise ArtifactError(f"unsafe generations directory {generations}")
+    directory = generations / generation_id
+    if _is_link(directory):
+        raise ArtifactError(f"unsafe generation directory {directory}")
+    return directory
+
+
 def publish_generation(
     staging: Path,
     model_dir: Path,
@@ -165,12 +178,10 @@ def publish_generation(
 
 
 def _publish_locked(staging: Path, model_dir: Path, keep: int, previous: list[str]) -> Path:
-    generations = model_dir / GENERATIONS_DIR
-    if _is_link(generations):
-        raise ArtifactError(f"unsafe generations directory {generations}")
-    generations.mkdir(exist_ok=True)
     generation = uuid4().hex
-    destination = generations / generation
+    destination = generation_directory(model_dir, generation)
+    generations = destination.parent
+    generations.mkdir(exist_ok=True)
     staging.rename(destination)
     retained = [generation, *previous[: keep - 1]]
     try:
@@ -204,7 +215,6 @@ def read_generation(
     ids = current_generations(model_dir)
     if not ids:
         raise NoPublishedGenerationError(f"no published model generation in {model_dir}")
-    generations = model_dir / GENERATIONS_DIR
     requested = (*names, *optional)
     if any(
         not is_safe_artifact_name(name) or name.casefold() == MANIFEST_FILE for name in requested
@@ -212,9 +222,7 @@ def read_generation(
         raise ArtifactError("invalid requested artifact filename")
     optional_only = set(optional).difference(names)
     while True:
-        directory = generations / ids[0]
-        if _is_link(generations) or _is_link(directory):
-            raise ArtifactError(f"unsafe generation directory {directory}")
+        directory = generation_directory(model_dir, ids[0])
         paths = {name: directory / name for name in requested}
         try:
             return directory, read_verified_files(directory / MANIFEST_FILE, paths, optional_only)

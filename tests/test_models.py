@@ -105,6 +105,20 @@ def test_pack_refuses_corrupt_current_generation(strength_generation: Path, tmp_
     assert not list(out.glob("*.zip"))
 
 
+def test_pack_refuses_linked_generations_directory(
+    strength_generation: Path, tmp_path: Path, link_directory: Callable[[Path, Path], None]
+) -> None:
+    generations = strength_generation.parent
+    outside = generations.rename(tmp_path / "outside")
+    link_directory(generations, outside)
+    out = tmp_path / "bundles"
+
+    with pytest.raises(BundleError, match="unsafe generations directory"):
+        pack_models(("strength",), out, artifacts_dir=tmp_path / "trained")
+
+    assert not list(out.glob("*.zip"))
+
+
 def _assert_pack_refuses_path(
     strength_generation: Path, tmp_path: Path, filename: str, content: bytes
 ) -> None:

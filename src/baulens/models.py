@@ -25,7 +25,9 @@ from baulens.artifacts import (
     CURRENT_FILE,
     GENERATIONS_DIR,
     MANIFEST_FILE,
+    ArtifactError,
     current_generations,
+    generation_directory,
     generation_lock,
     is_safe_artifact_name,
     staging_directory,
@@ -325,7 +327,10 @@ def pack_models(
                 ids = current_generations(model_dir)
                 if not ids:
                     raise BundleError(f"no published {module} generation in {model_dir}")
-                directory = model_dir / GENERATIONS_DIR / ids[0]
+                try:
+                    directory = generation_directory(model_dir, ids[0])
+                except ArtifactError as error:
+                    raise BundleError(str(error)) from error
                 manifest = _describe_generation(directory, module, ids[0])
                 _check_release_paths(directory, manifest)
                 asset = _asset_name(module)
