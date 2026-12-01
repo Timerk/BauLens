@@ -160,6 +160,7 @@ class AnswerResult(BaseModel):
     model: str
     source: str
     prompt_version: str
+    checker_version: int = 1
     input_sha256: str
     retrieved: list[str]
     status: AnswerStatus
@@ -220,6 +221,7 @@ def answer_question(
         model=client.model,
         source=client.source,
         prompt_version=prompt.prompt_version,
+        checker_version=config.checker_version,
         input_sha256=digest,
         retrieved=list(by_id),
         status="error",
@@ -261,7 +263,7 @@ def answer_question(
             result.attempts.append(Attempt(kind=kind, reply=response.text, draft=draft))
             result.status, result.delivered = "refused", REFUSAL
             return result
-        check = check_answer(draft.antwort, draft.quellen, by_id)
+        check = check_answer(draft.antwort, draft.quellen, by_id, version=config.checker_version)
         result.attempts.append(Attempt(kind=kind, reply=response.text, draft=draft, check=check))
         if check.passed:
             result.status, result.delivered = "answered", draft.antwort

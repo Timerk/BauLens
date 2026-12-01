@@ -263,6 +263,11 @@ class RetrievalConfig(PipelineConfig):
     answer_models: list[str] = Field(min_length=1)
     default_answer_model: str
     prompt_template: str = Field(default="answer_v1", pattern=r"^[a-z0-9_]+$")
+    checker_version: Literal[1, 2] = Field(
+        default=1,
+        description="Answer checker; 1 produced the recorded replies, 2 is the reviewed fix "
+        "(reported only as a post-hoc re-check of the recorded replies)",
+    )
     temperature: float = Field(default=0.0, ge=0, le=2)
     max_tokens: PositiveInt = 512
     num_ctx: PositiveInt = 4096
