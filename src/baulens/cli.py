@@ -34,6 +34,7 @@ from baulens.report.generate import generate_report, generate_template
 from baulens.report.metrics import metrics_table
 from baulens.report.replay import ReplayClient
 from baulens.report.schemas import NumberCheck, ReportResult
+from baulens.retrieval_cli import retrieval_app
 from baulens.schemas import InspectionInput
 
 app = typer.Typer(help="Run the BauLens inspection pipelines.", no_args_is_help=True)
@@ -51,6 +52,7 @@ app.add_typer(cracks_app, name="cracks")
 app.add_typer(sensor_app, name="sensor")
 app.add_typer(models_app, name="models")
 app.add_typer(report_app, name="report")
+app.add_typer(retrieval_app, name="retrieval")
 app.add_typer(api_app, name="api")
 
 
@@ -58,6 +60,7 @@ class DatasetSelection(StrEnum):
     CONCRETE = "concrete"
     CRACKS = "cracks"
     LUMO = "lumo"
+    DOCUMENTS = "documents"
     ALL = "all"
 
 
@@ -74,8 +77,10 @@ def data_download(
             names = ("cracks",)
         case DatasetSelection.LUMO:
             names = ("lumo",)
+        case DatasetSelection.DOCUMENTS:
+            names = ("documents",)
         case DatasetSelection.ALL:
-            names = ("concrete", "cracks", "lumo")
+            names = ("concrete", "cracks", "lumo", "documents")
     console = Console()
     for name in names:
         try:

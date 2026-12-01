@@ -10,6 +10,7 @@ from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated, Literal
+from urllib.parse import quote
 from zipfile import BadZipFile, ZipFile
 
 import httpx
@@ -30,15 +31,19 @@ from yaml import YAMLError
 from baulens.config import load_config
 from baulens.paths import CONFIG_DIR, RAW_DATA_DIR
 
-type DatasetName = Literal["concrete", "cracks", "lumo"]
+type DatasetName = Literal["concrete", "cracks", "lumo", "documents"]
 type Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 # POSIX relative path whose segments cannot be "." or "..".
 type RelativePath = Annotated[
     str, StringConstraints(pattern=r"^[A-Za-z0-9_-][\w.-]*(/[A-Za-z0-9_-][\w.-]*)*$")
 ]
+type DocumentId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")]
 MANIFEST_PATH = CONFIG_DIR / "datasets.yaml"
 DOWNLOAD_TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 EXTRACTION_MANIFEST = ".baulens-extraction.json"
+# Wikimedia asks automated clients for a descriptive User-Agent; this one names no person.
+DOCUMENT_USER_AGENT = "corpus-download/1.0 (python-httpx; revision-pinned research corpus)"
+DOCUMENT_SUFFIX = ".wiki"
 
 
 class DatasetSpec(BaseModel):
@@ -60,8 +65,37 @@ class FileSetSpec(BaseModel):
     files: dict[RelativePath, Sha256] = Field(min_length=1)
 
 
-class DatasetManifest(RootModel[dict[DatasetName, DatasetSpec | FileSetSpec]]):
-    """Archive sources and the expected layout of each dataset."""
+class DocumentSpec(BaseModel):
+    """One document of a corpus, pinned by its immutable revision and content digest."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    revision: PositiveInt
+    sha256: Sha256
+
+
+class DocumentCorpusSpec(BaseModel):
+    """A corpus of single files (no archive), each fetched from ``url_template``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["documents"]
+    licence: str
+    url_template: Annotated[str, StringConstraints(pattern=r"^https://.*\{revision\}")]
+    page_url_template: str
+    documents: dict[DocumentId, DocumentSpec]
+
+    def url(self, document: DocumentSpec) -> str:
+        return self.url_template.format(revision=document.revision)
+
+    def page_url(self, document: DocumentSpec) -> str:
+        title = quote(document.title.replace(" ", "_"), safe="_()-")
+        return self.page_url_template.format(title=title, revision=document.revision)
+
+
+class DatasetManifest(RootModel[dict[DatasetName, DatasetSpec | FileSetSpec | DocumentCorpusSpec]]):
+    """Archive, file-set or document sources and the expected layout of each dataset."""
 
 
 class DatasetError(RuntimeError):
@@ -92,6 +126,10 @@ def download_dataset(
             with FileLock(archive_dir / f".{name}.lock", timeout=300):
                 _download_files(spec, destination, client, console)
             return destination
+        if isinstance(spec, DocumentCorpusSpec):
+            with FileLock(archive_dir / f".{name}.lock", timeout=300):
+                _download_documents(spec, destination, client, console)
+            return destination
         archive = archive_dir / spec.filename
         with FileLock(archive_dir / f".{name}.lock", timeout=300):
             if archive.exists():
@@ -121,6 +159,56 @@ def download_dataset(
     ) as error:
         raise DatasetError(f"{name}: {error}") from error
     return destination
+
+
+def document_path(directory: Path, document_id: str) -> Path:
+    return directory / f"{document_id}{DOCUMENT_SUFFIX}"
+
+
+def _download_documents(
+    spec: DocumentCorpusSpec,
+    destination: Path,
+    client: httpx.Client | None,
+    console: Console | None,
+) -> None:
+    """Fetch every missing or changed document and verify it before it is kept.
+
+    Files that are not in the manifest are left alone, a file whose digest differs is
+    downloaded again, and a download whose digest differs is never written.
+    """
+    destination.mkdir(parents=True, exist_ok=True)
+    missing = {
+        document_id: document
+        for document_id, document in spec.documents.items()
+        if not (path := document_path(destination, document_id)).is_file()
+        or not verify_checksum(path, document.sha256)
+    }
+    if console is not None:
+        console.print(
+            f"documents: {len(spec.documents) - len(missing)} verified, "
+            f"{len(missing)} to download.",
+            markup=False,
+        )
+    if not missing:
+        return
+    headers = {"User-Agent": DOCUMENT_USER_AGENT}
+    connection = nullcontext(client) if client is not None else httpx.Client(headers=headers)
+    with connection as http, TemporaryDirectory(prefix=".download-", dir=destination) as temp:
+        for document_id, document in sorted(missing.items()):
+            response = http.get(
+                spec.url(document),
+                headers=headers,
+                follow_redirects=True,
+                timeout=DOWNLOAD_TIMEOUT,
+            )
+            response.raise_for_status()
+            partial = Path(temp) / f"{document_id}{DOCUMENT_SUFFIX}"
+            partial.write_bytes(response.content)
+            if not verify_checksum(partial, document.sha256):
+                raise DatasetError(
+                    f"SHA-256 mismatch for {document_id} (revision {document.revision})."
+                )
+            partial.replace(document_path(destination, document_id))
 
 
 def _download_archive(

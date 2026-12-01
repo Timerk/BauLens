@@ -1,0 +1,7 @@
+'''Lehmputz''' ist ein Putz aus Lehm, Sand und Fasern. <!-- Kommentar, der entfernt wird -->
+
+== Verarbeitung ==
+Lehmputz wird in zwei Lagen aufgetragen. Die erste Lage ist etwa 10 mm dick.
+
+== Geschichte ==
+Lehm wird seit über 9000 Jahren als Baustoff verwendet. Der Text nennt die Norm DIN 18947.

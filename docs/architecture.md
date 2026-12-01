@@ -43,6 +43,8 @@ flowchart LR
   status, duration; no bodies or file names).
 - **Dashboard.** Streamlit reads `BAULENS_API_URL` and calls the API with `httpx`. It does
   not import model code, so its image contains no PyTorch.
+- **Retrieval.** The document retrieval module ([ADR 0007](adr/0007-document-retrieval.md))
+  runs from the CLI only (`baulens retrieval`); the API and dashboard do not serve it.
 - **Modes.** `BAULENS_LLM_MODE=live` lets the API call Ollama. `replay`, used by the
   Compose `demo` profile, refuses live requests with 403; reports then use the template
   narrative, or a recorded experimental narrative for the recorded test cases.

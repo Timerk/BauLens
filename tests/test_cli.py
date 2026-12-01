@@ -18,9 +18,10 @@ def test_cli_help_lists_pipeline_groups() -> None:
 
 
 def test_data_download_help_lists_dataset_options() -> None:
-    result = runner.invoke(app, ["data", "download", "--help"])
+    # Wide enough that Rich does not wrap the list of five choices.
+    result = runner.invoke(app, ["data", "download", "--help"], env={"COLUMNS": "200"})
     assert result.exit_code == 0
-    for choice in ("concrete", "cracks", "lumo", "all"):
+    for choice in ("concrete", "cracks", "lumo", "documents", "all"):
         assert choice in result.stdout
 
 
@@ -37,7 +38,7 @@ def test_data_download_all_dispatches_every_dataset(
     result = runner.invoke(app, ["data", "download", "all"])
 
     assert result.exit_code == 0
-    assert calls == ["concrete", "cracks", "lumo"]
+    assert calls == ["concrete", "cracks", "lumo", "documents"]
     assert "concrete: ready" in result.stdout
     assert "cracks: ready" in result.stdout
 

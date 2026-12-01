@@ -1,0 +1,48 @@
+# Document retrieval with citation-checked answers (M8). Choices marked "frozen" were made on
+# the dev split only (docs/results/retrieval.md, "Dev tuning"); the test split was scored once.
+seed: 42
+artifacts_dir: artifacts/retrieval
+questions_path: data/retrieval/questions.yaml
+# SHA-256 of the frozen test questions: text, answerability, reference answer and gold
+# passages (baulens.retrieval.questions.frozen_test_digest).
+test_sha256: 0993d180d26294ab93386395801ce7ac499b2f17fc4775ae9412777b4db21719
+chunking: {max_chars: 600, min_chars: 150}  # frozen
+tune_chunking:
+  - {max_chars: 600, min_chars: 150}
+  - {max_chars: 1200, min_chars: 300}
+embedding_model: bge-m3  # frozen
+embedding_models:
+  - name: bge-m3
+  - name: qwen3-embedding:0.6b
+    # Query instruction format from the Qwen3-Embedding model card; documents get none.
+    query_prefix: "Instruct: Given a question about building materials, retrieve passages that answer the question\nQuery: "
+embed_batch_size: 16
+bm25_k1: 1.5
+bm25_b: 0.75
+rrf_k: 60
+candidates: 50
+max_rank: 20
+ks: [1, 3, 5, 10]
+bootstrap_resamples: 2000
+answer_method: hybrid  # frozen
+answer_top_k: 5
+answer_models:
+  - gemma3:4b
+  - qwen2.5:3b
+  - llama3.2:3b
+default_answer_model: gemma3:4b
+prompt_template: answer_v1  # frozen on dev; answer_v2 was tried on dev and not selected
+# Checker that produced the recorded replies and the published test results. Version 2 (the
+# reviewed fix) is reported only as a post-hoc re-check of those recorded replies.
+checker_version: 1
+temperature: 0.0
+max_tokens: 512
+num_ctx: 4096
+max_schema_retries: 1
+max_correction_retries: 1
+request_timeout_s: 600
+keep_alive: 10m
+replay_dir: data/retrieval_replays
+review_path: data/retrieval/review.yaml
+results_doc: docs/results/retrieval.md
+figures_dir: docs/figures/retrieval

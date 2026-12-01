@@ -41,6 +41,8 @@ baulens = "baulens.cli:app"
 [dependency-groups]
 # Reads the LUMO MATLAB 7.3 metafiles; installed by default, excluded from the API image.
 sensor = ["h5py>=3.12"]
+# Parses the retrieval corpus (wikitext); installed by default, excluded from the API image.
+retrieval = ["mwparserfromhell>=0.6.6"]
 dev = [
     "ipykernel>=6.29",
     "jupyter>=1.1",
@@ -59,7 +61,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.uv]
-default-groups = ["dev", "sensor"]
+default-groups = ["dev", "sensor", "retrieval"]
 required-environments = [
     "sys_platform == 'linux' and platform_machine == 'x86_64'",
     "sys_platform == 'win32' and platform_machine == 'AMD64'",

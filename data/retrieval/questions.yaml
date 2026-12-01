@@ -1,0 +1,476 @@
+# Evaluation questions for `baulens retrieval` (M8).
+#
+# Written from the cleaned documents (configs/datasets.yaml, `documents`) before any
+# retrieval or answering run. Each answerable question names one or more gold passages:
+# a document ID and a verbatim quote from its cleaned text (whitespace-normalised). A chunk
+# is relevant if it contains a gold quote, so the gold set does not depend on chunk sizes.
+# Unanswerable questions are plausible for the domain but not answered by any document;
+# their absence was checked by searching the cleaned corpus for the key terms.
+#
+# `split` was assigned once by `assign_splits` (stratified by answerability, seed 42). The
+# test portion is frozen: its SHA-256 is pinned in configs/retrieval.yaml and checked by the
+# tests. Tuning (chunk size, embedding model, prompt) uses only `dev`.
+version: 1
+questions:
+  - id: q01
+    split: test
+    question: Mit welchem Versuch bestimmt man den Wasserzementwert eines fertig gemischten Betons?
+    answerable: true
+    reference: Mit dem Darrversuch.
+    evidence:
+      - doc: wasserzementwert
+        quote: Zur Bestimmung des Wasserzementwerts eines fertig gemischten Betons wird der Darrversuch genutzt.
+  - id: q02
+    split: test
+    question: Ab welchem Wasserzementwert liegt im Zementstein ein durchgängiges Kapillarporensystem vor?
+    answerable: true
+    reference: Ab einem Wasserzementwert von etwa 0,5.
+    evidence:
+      - doc: wasserzementwert
+        quote: Porensystem liegt im Zementstein ab einem Wasserzementwert von etwa 0,5 vor.
+  - id: q03
+    split: test
+    question: Wie viel Wasser, bezogen auf seine Masse, kann ein typischer Zement bei der Hydratation binden?
+    answerable: true
+    reference: Rund 40 % seiner Masse, entsprechend einem w/z-Wert von 0,40.
+    evidence:
+      - doc: wasserzementwert
+        quote: Ein typischer Zement kann dabei eine Wassermenge von rund 40 % seiner Masse binden.
+  - id: q04
+    split: dev
+    question: Auf welchen Betrag wurde 2016 der Sanierungsbedarf für die von Betonkrebs befallenen Flughafenpisten in Deutschland geschätzt?
+    answerable: true
+    reference: Auf 1,2 Milliarden Euro.
+    evidence:
+      - doc: alkali-kieselsaeure-reaktion
+        quote: Pisten der Flughäfen 2016 auf 1,2 Milliarden Euro geschätzt.
+  - id: q05
+    split: dev
+    question: Welche Gesteine gelten als alkaliempfindlich?
+    answerable: true
+    reference: Gesteine mit amorphen oder feinkristallinen Silicaten, z. B. Opalsandstein und poröser Flint.
+    evidence:
+      - doc: alkali-kieselsaeure-reaktion
+        quote: Als alkaliempfindlich gelten Gesteine, die amorphe oder feinkristalline Silicate enthalten
+  - id: q06
+    split: test
+    question: Welche Brücke in Lübeck musste wegen Schäden aus der Alkalireaktion wieder abgerissen werden?
+    answerable: true
+    reference: Die 1965/66 erbaute Lachswehrbrücke, zwei Jahre später.
+    evidence:
+      - doc: alkali-kieselsaeure-reaktion
+        quote: die 1965/66 erbaute Lachswehrbrücke in Lübeck zwei Jahre später wieder abgerissen werden.
+  - id: q07
+    split: test
+    question: Wie groß muss die Betondeckung mindestens sein und welche Werte sind üblich?
+    answerable: true
+    reference: Nicht kleiner als 15 mm; üblich sind 20 bis 50 mm.
+    evidence:
+      - doc: betondeckung
+        quote: Kleiner als 15 mm darf sie nicht sein, üblich sind 20 bis 50 mm.
+  - id: q08
+    split: test
+    question: Ab welcher Rissbreite kann eindringende Feuchtigkeit zur Korrosion der Bewehrung führen?
+    answerable: true
+    reference: Bei Rissbreiten größer als 0,3 mm.
+    evidence:
+      - doc: betondeckung
+        quote: Größere Rissbreiten als 0,3 mm können durch Eindringen von Feuchtigkeit und Sauerstoff zur Korrosion der Bewehrung führen
+  - id: q09
+    split: test
+    question: Wie viele Prüfpunkte sind mindestens nötig, um die Rückprallzahl einer Prüffläche zu bestimmen?
+    answerable: true
+    reference: Mindestens neun Prüf- bzw. Aufschlagpunkte.
+    evidence:
+      - doc: rueckprallhammer
+        quote: Es sind mindestens neun Prüfpunkte bzw. Aufschlagpunkte notwendig
+  - id: q10
+    split: dev
+    question: Wann wird eine Messreihe mit dem Rückprallhammer verworfen?
+    answerable: true
+    reference: Wenn mehr als 20 % der Ablesungen um mehr als 6 Einheiten vom Medianwert abweichen.
+    evidence:
+      - doc: rueckprallhammer
+        quote: wenn mehr als 20 % der Ablesungen um mehr als 6 (Ablese-)Einheiten vom Medianwert abweichen.
+  - id: q11
+    split: test
+    question: Um wie viel feiner sind Silikastaubpartikel als Zementpartikel?
+    answerable: true
+    reference: Um das 50- bis 100-Fache (Teilchengröße 0,1 bis 0,2 μm).
+    evidence:
+      - doc: silikastaub
+        quote: um 50- bis 100-mal feiner als Zementpartikel
+  - id: q12
+    split: dev
+    question: Bei der Herstellung welcher Stoffe fällt Silikastaub als Nebenprodukt an?
+    answerable: true
+    reference: Bei der Herstellung von Silicium und Ferrosilicium.
+    evidence:
+      - doc: silikastaub
+        quote: Silikastaub fällt als Nebenprodukt in der Herstellung von Silicium und Ferrosilicium an.
+  - id: q13
+    split: dev
+    question: Nach welcher Norm wird schadstofffreie Flugasche als Zusatzstoff in Zement und Beton eingesetzt?
+    answerable: true
+    reference: Nach DIN EN 450.
+    evidence:
+      - doc: flugasche
+        quote: Schadstofffreie Flugasche wird in der Baustoffindustrie gemäß DIN EN 450 als Zusatzstoff in Zement und Beton eingesetzt.
+  - id: q14
+    split: test
+    question: Wie viel Asche pro erzeugter Kilowattstunde entsteht bei Braunkohle im Vergleich zu Steinkohle?
+    answerable: true
+    reference: Etwa 63 Gramm bei Braunkohle gegenüber 20 Gramm bei Steinkohle, also etwa dreimal so viel.
+    evidence:
+      - doc: flugasche
+        quote: Braunkohle ergibt pro erzeugter Kilowattstunde etwa dreimal so viel Asche (nämlich etwa 63 Gramm) wie Steinkohle (20 Gramm).
+  - id: q15
+    split: test
+    question: Wie entsteht Hüttensand?
+    answerable: true
+    reference: Durch Granulation flüssiger Hochofenschlacke mit Wasser und/oder Luft.
+    evidence:
+      - doc: huettensand
+        quote: entsteht durch Granulation von flüssiger Hochofenschlacke mit Wasser und/oder Luft.
+  - id: q16
+    split: test
+    question: Woran erkennt man Betone mit hüttensandhaltigen Zementen optisch?
+    answerable: true
+    reference: An ihrer hellgrauen, fast weißen Färbung.
+    evidence:
+      - doc: huettensand
+        quote: Optisch fallen Betone mit hüttensandhaltigen Zementen durch ihre hellgraue, fast weiße Färbung auf.
+  - id: q17
+    split: dev
+    question: Auf welche Temperatur werden die Rohstoffe bei der Herstellung von Zementklinker erhitzt?
+    answerable: true
+    reference: Auf etwa 1.450 °C, bis sie teilweise sintern.
+    evidence:
+      - doc: zementklinker
+        quote: Die Rohstoffe werden gemahlen und anschließend bei etwa 1.450 °C erhitzt
+  - id: q18
+    split: test
+    question: Welche Klinkerphase ist für die Aushärtung des Zements am wichtigsten?
+    answerable: true
+    reference: Tricalciumsilikat (Alit), das die höchste Anfangshärte besitzt.
+    evidence:
+      - doc: zementklinker
+        quote: Die für die Aushärtung wichtigste Phase ist das Tricalciumsilikat, das die höchste Anfangshärte besitzt.
+  - id: q19
+    split: test
+    question: Bei welcher Temperatur und welchem Druck wird Porenbeton im Autoklaven gehärtet?
+    answerable: true
+    reference: Bei 180 bis 200 °C in Wasserdampf unter Sattdampfdruck von 10 bis 12 bar.
+    evidence:
+      - doc: porenbeton
+        quote: bei Temperaturen von 180 bis 200 °C in Wasserdampf unter Sattdampfdruck von 10 bis 12 bar
+  - id: q20
+    split: dev
+    question: Warum ist Porenbeton kein Beton im üblichen Sinne?
+    answerable: true
+    reference: Weil er keine Gesteinskörnung wie Sand oder Kies enthält.
+    evidence:
+      - doc: porenbeton
+        quote: Porenbeton ist kein Beton nach der üblichen Begriffsdefinition, da keine Gesteinskörnung wie Sand oder Kies enthalten ist.
+  - id: q21
+    split: test
+    question: Welche Typen von selbstverdichtendem Beton werden unterschieden?
+    answerable: true
+    reference: Mehlkorntyp, Stabilisierertyp und Kombinationstyp.
+    evidence:
+      - doc: selbstverdichtender-beton
+        quote: Man unterscheidet drei Typen von selbstverdichtendem Beton
+  - id: q22
+    split: dev
+    question: Bei welchen Großprojekten in Deutschland wurde selbstverdichtender Beton eingesetzt?
+    answerable: true
+    reference: Beim Science Center phæno in Wolfsburg und beim BMW-Zentralgebäude in Leipzig.
+    evidence:
+      - doc: selbstverdichtender-beton
+        quote: beim Großprojekt des Science Centers phæno in Wolfsburg und des BMW-Zentralgebäudes in Leipzig eingesetzt.
+  - id: q23
+    split: test
+    question: Wie wird ultrahochfester Beton üblicherweise von Normalbeton abgegrenzt?
+    answerable: true
+    reference: Druckfestigkeit über 120 N/mm² und w/z-Wert unter 0,25 (nicht allgemein anerkannt).
+    evidence:
+      - doc: ultrahochfester-beton
+        quote: eine Druckfestigkeit von über 120 N/mm² sowie ein w/z-Wert < 0,25.
+  - id: q24
+    split: dev
+    question: Welcher Anteil des Zementkorns bleibt bei ultrahochfestem Beton wegen des Wassermangels als Gesteinskörnung erhalten?
+    answerable: true
+    reference: Etwa 70 % des Zementkorns.
+    evidence:
+      - doc: ultrahochfester-beton
+        quote: ca. 70 % des Zementkornes bleibt als hochfeste Gesteinskörnung erhalten.
+  - id: q25
+    split: test
+    question: Welche Zugfestigkeit hat Carbonbewehrung im Vergleich zu üblichem Bewehrungsstahl?
+    answerable: true
+    reference: Etwa 3000 N/mm² gegenüber etwa 550 N/mm² bei Bewehrungsstahl.
+    evidence:
+      - doc: carbonbeton
+        quote: besitzt eine Zugfestigkeit von ca. 3000 N/mm², die damit höher als die des üblichen Bewehrungsstahls (ca. 550 N/mm²) ist
+  - id: q26
+    split: dev
+    question: Worin unterscheiden sich die Begriffe Carbonbeton und Textilbeton bei der Form der Bewehrung?
+    answerable: true
+    reference: Carbonbeton umfasst matten- und stabförmige Carbonbewehrung, Textilbeton nur mattenartige Bewehrung (auch aus AR-Glas oder Basalt); die Schnittmenge ist mattenartige Carbonbewehrung.
+    evidence:
+      - doc: carbonbeton
+        quote: Der Begriff Carbonbeton umfasst mattenartige und stabförmige Bewehrungen aus Carbon
+      - doc: textilbeton
+        quote: Der Begriff Textilbeton umfasst mattenartige Bewehrungen aus alkaliresistentem Glas und Carbon oder auch Basalt, jedoch keine stabförmigen Bewehrungen aus diesen Materialien.
+  - id: q27
+    split: dev
+    question: Mit wie viel Fördermitteln wird das Projekt „C³ – Carbon Concrete Composite“ unterstützt?
+    answerable: true
+    reference: Mit 45 Millionen Euro des BMBF.
+    evidence:
+      - doc: textilbeton
+        quote: Das C³-Projekt wird mit 45 Millionen Euro Fördermitteln
+      - doc: carbonbeton
+        quote: Das C³-Projekt wird mit 45 Millionen Euro Fördermitteln
+  - id: q28
+    split: test
+    question: Wer meldete 1908 die „Cement Gun“ zum Patent an?
+    answerable: true
+    reference: Der amerikanische Tier-Präparator Carl E. Akeley.
+    evidence:
+      - doc: spritzbeton
+        quote: meldete der amerikanische Tier-Präparator Carl E. Akeley die Erfindung
+  - id: q29
+    split: test
+    question: Seit wann wird statt Torkretverfahren der Begriff Spritzbeton in der Norm verwendet?
+    answerable: true
+    reference: Seit der ersten Fassung der DIN 18551 im Jahr 1974.
+    evidence:
+      - doc: spritzbeton
+        quote: Mit der im Jahre 1974 veröffentlichten ersten Fassung der DIN 18551 (Spritzbeton)
+  - id: q30
+    split: dev
+    question: In welchem Verhältnis wurde beim opus caementicium gebrannter Kalk mit Zuschlägen gemischt?
+    answerable: true
+    reference: Im Verhältnis 1:3.
+    evidence:
+      - doc: opus-caementicium
+        quote: im Verhältnis von 1:3 gemischt.
+  - id: q31
+    split: test
+    question: Welche Druckfestigkeit wird für opus caementicium angegeben?
+    answerable: true
+    reference: 5 bis 40 N/mm², je nach Ausgangsstoffen bzw. Bauteil.
+    evidence:
+      - doc: opus-caementicium
+        quote: Die Druckfestigkeit von opus caementicium wird je nach verwendeten Ausgangsstoffen mit Werten von 5 bis 40 N/mm² angegeben.
+      - doc: druckfestigkeit
+        quote: Die Druckfestigkeiten von opus caementicium werden je nach Bauteil- bzw. Verwendungsart
+  - id: q32
+    split: dev
+    question: In welchem Verhältnis werden Branntkalk und Sand bei der Herstellung von Kalksandstein gemischt?
+    answerable: true
+    reference: Im Verhältnis 1:12 unter Zugabe von Wasser.
+    evidence:
+      - doc: kalksandstein
+        quote: im Verhältnis 1:12 unter Zugabe von Wasser gemischt
+  - id: q33
+    split: test
+    question: Wer gilt als Erfinder des Herstellungsverfahrens von künstlichem Kalksandstein?
+    answerable: true
+    reference: Der Arzt und Naturwissenschaftler Anton Bernhardi.
+    evidence:
+      - doc: kalksandstein
+        quote: Als Erfinder des Herstellungsverfahrens künstlichen Kalksandsteins gilt der Arzt und Naturwissenschaftler Anton Bernhardi.
+  - id: q34
+    split: test
+    question: Zu wie viel Prozent besteht Betongranulat mindestens aus reinem Betonbruch?
+    answerable: true
+    reference: Zu mindestens 95 Prozent.
+    evidence:
+      - doc: recyclingbeton
+        quote: Betongranulat besteht zu mindestens 95 Prozent aus reinem Betonbruch.
+  - id: q35
+    split: test
+    question: Wofür wird Recyclingbeton aus Mischgranulat überwiegend eingesetzt?
+    answerable: true
+    reference: Für anspruchslose Anwendungen wie Füllbeton oder Magerbeton.
+    evidence:
+      - doc: recyclingbeton
+        quote: RC-Beton aus Mischgranulat wird überwiegend für anspruchslose Anwendungen wie Füllbeton oder Magerbeton eingesetzt.
+  - id: q36
+    split: test
+    question: Wie viel Zugspannung kann Beton im Vergleich zur Druckspannung ungefähr aufnehmen, bevor er reißt?
+    answerable: true
+    reference: Etwa 10 % der Druckspannung.
+    evidence:
+      - doc: spannbeton
+        quote: Da Beton nur geringe Zugspannungen aufnehmen kann (zirka 10 % im Vergleich zur Druckspannung)
+  - id: q37
+    split: test
+    question: Welche charakteristische Streckgrenze hat der in Deutschland verwendete Betonstahl?
+    answerable: true
+    reference: 500 N/mm².
+    evidence:
+      - doc: bewehrungsstahl
+        quote: Betonstahl mit einer charakteristischen Fließ- oder Streckgrenze von 500 N/mm² zur Anwendung.
+  - id: q38
+    split: test
+    question: Seit wann gibt es in Deutschland einen allgemeinen Standard für Bemessung und Herstellung von Stahlfaserbeton?
+    answerable: true
+    reference: Seit dem Merkblatt „Stahlfaserbeton“ des Deutschen Beton- und Bautechnik-Vereins vom Oktober 2001.
+    evidence:
+      - doc: stahlfaserbeton
+        quote: des Deutschen Beton- und Bautechnik-Vereins aus dem Oktober 2001
+  - id: q39
+    split: test
+    question: In welcher Menge, bezogen auf das Zementgewicht, werden Betonzusatzmittel im Allgemeinen zugegeben?
+    answerable: true
+    reference: Im Bereich von 0,2 bis 2 %.
+    evidence:
+      - doc: betonzusatzmittel
+        quote: Die Zugabe, bezogen auf das Zementgewicht, liegt im Allgemeinen im Bereich von 0,2–2 %.
+  - id: q40
+    split: dev
+    question: Welche Trockenrohdichte hat Leichtbeton?
+    answerable: true
+    reference: Zwischen 800 und 2000 kg/m³ (technische Untergrenze etwa 350 kg/m³).
+    evidence:
+      - doc: leichtbeton
+        quote: Leichtbeton ist ein Beton mit einer Trockenrohdichte (Raumgewicht) zwischen 800 und 2000 kg/m³.
+  - id: q41
+    split: test
+    question: Wie viel Zement, Wasser und Zuschlag braucht man ungefähr für einen Kubikmeter Beton der Festigkeitsklasse C25/30?
+    answerable: true
+    reference: Etwa 300 kg Zement, 180 l Wasser und 1890 kg Zuschläge.
+    evidence:
+      - doc: beton
+        quote: ungefähr 300 kg Zement, 180 l Wasser sowie 1890 kg Zuschläge benötigt.
+  - id: q42
+    split: test
+    question: Welche Probekörper schreibt die DIN 1045-2 für die Druckfestigkeitsprüfung von Beton vor?
+    answerable: true
+    reference: Würfel mit 15 cm Kantenlänge oder 30 cm lange Zylinder mit 15 cm Durchmesser, nach 28 Tagen Wasserlagerung.
+    evidence:
+      - doc: beton
+        quote: anhand von Würfeln mit 15 cm Kantenlänge (Probewürfeln) oder 30 cm langen Zylindern mit 15 cm Durchmesser vor.
+  - id: q43
+    split: test
+    question: Wer gilt als Erfinder des Portlandzements?
+    answerable: true
+    reference: Der Engländer Joseph Aspdin (Patent 1824).
+    evidence:
+      - doc: zement
+        quote: Als eigentlicher Erfinder des Portlandzements gilt der Engländer Joseph Aspdin
+      - doc: beton
+        quote: die des Portlandzements durch Joseph Aspdin im Jahr 1824.
+  - id: q44
+    split: test
+    question: Welche Festigkeitsklassen unterscheidet die EN 197-1 für Zement?
+    answerable: true
+    reference: 32,5, 42,5 und 52,5 MPa Normfestigkeit nach 28 Tagen, jeweils langsam, normal oder schnell erhärtend (L, N, R).
+    evidence:
+      - doc: zement
+        quote: mit Normfestigkeiten von 32,5, 42,5 und 52,5 MPa nach 28 Tagen Erhärtung.
+      - doc: beton
+        quote: (Normfestigkeit von 32,5, 42,5 und 52,5 N/mm²) nach EN 197.
+  - id: q45
+    split: test
+    question: Wo und von wem wurde das erste deutsche Zementwerk gegründet?
+    answerable: true
+    reference: 1838 in Ulm vom Apotheker Gustav Ernst Leube und seinen Brüdern.
+    evidence:
+      - doc: zement
+        quote: 1838 wurde von dem Ulmer Apotheker Gustav Ernst Leube und seinen Brüdern in Ulm das erste deutsche Zementwerk gegründet.
+  - id: q46
+    split: dev
+    question: Wie viele Zementwerke betreiben die Unternehmen der deutschen Zementindustrie?
+    answerable: true
+    reference: 53 Zementwerke von 21 Unternehmen.
+    evidence:
+      - doc: zement
+        quote: gliedert sich in 21 Unternehmen, die zusammen 53 Zementwerke betreiben.
+  - id: q47
+    split: test
+    question: Welche Expositionsklasse gilt für Bauteile in Hafenbecken, die ständig unter Wasser liegen?
+    answerable: true
+    reference: XS2 (Bewehrungskorrosion durch Chloride aus Meerwasser, unter Wasser).
+    evidence:
+      - doc: expositionsklasse
+        quote: XS2 | Unter Wasser | Bauteile in Hafenbecken, die ständig unter Wasser liegen
+  - id: q48
+    split: test
+    question: Wofür steht der Buchstabe D in der Bezeichnung der Expositionsklassen?
+    answerable: true
+    reference: Für Deicing Salt, also wechselfähige Chloride z. B. aus Streusalz.
+    evidence:
+      - doc: expositionsklasse
+        quote: D für Deicing Salt (wechselfähige Chloride beispielsweise aus Streusalz)
+  - id: q49
+    split: test
+    question: Welche Druckfestigkeit hat Porenbeton?
+    answerable: true
+    reference: Etwa 2 bis 8 N/mm².
+    evidence:
+      - doc: porenbeton
+        quote: Die Druckfestigkeit liegt bei etwa 2–8 N/mm².
+      - doc: druckfestigkeit
+        quote: Porenbeton | 2 – 8
+  - id: q50
+    split: test
+    question: In welchem Bereich sollte die Betontemperatur beim Einbau von Frischbeton liegen?
+    answerable: true
+    reference: Zwischen +5 °C und +30 °C, sonst sind besondere Maßnahmen erforderlich.
+    evidence:
+      - doc: beton
+        quote: die Betontemperatur zwischen +5 °C und +30 °C liegen
+  - id: q51
+    split: test
+    question: Wie viel kostet ein Kubikmeter Transportbeton der Festigkeitsklasse C25/30 in Deutschland?
+    answerable: false
+    reference: Nicht im Korpus (keine Betonpreise; nur Kilopreise von Stahl und Carbon).
+  - id: q52
+    split: test
+    question: Wie lange dauert die Prüfung des Frost-Tausalz-Widerstands mit dem CDF-Verfahren?
+    answerable: false
+    reference: Nicht im Korpus (CDF-Verfahren nicht beschrieben).
+  - id: q53
+    split: test
+    question: Wer hat den Rückprallhammer erfunden und in welchem Jahr?
+    answerable: false
+    reference: Nicht im Korpus (der Artikel nennt weder Erfinder noch Jahr).
+  - id: q54
+    split: dev
+    question: Welche Feuerwiderstandsklasse erreichen Bauteile aus Carbonbeton?
+    answerable: false
+    reference: Nicht im Korpus.
+  - id: q55
+    split: test
+    question: Wie hoch ist der Anteil von Recyclingbeton am gesamten Betonverbrauch in Deutschland in Prozent?
+    answerable: false
+    reference: Nicht im Korpus (nur qualitativ „eher selten“).
+  - id: q56
+    split: test
+    question: Welche Spannweite hat die längste Spannbetonbrücke der Welt?
+    answerable: false
+    reference: Nicht im Korpus (nur einzelne Brücken und die längste Textilbetonbrücke).
+  - id: q57
+    split: test
+    question: Welchen Elastizitätsmodul hat Carbonbewehrung?
+    answerable: false
+    reference: Nicht im Korpus (nur Zugfestigkeit und Dichte).
+  - id: q58
+    split: dev
+    question: Welche Mindestbetondeckung fordert der Eurocode 2 für die Expositionsklasse XF4?
+    answerable: false
+    reference: Nicht im Korpus (die Tabelle nennt nur XC, XD und XS).
+  - id: q59
+    split: test
+    question: Wie viele Kalksandsteinwerke gibt es in Deutschland?
+    answerable: false
+    reference: Nicht im Korpus (nur drei Werke im Zusammenhang mit mangelhaften Steinen).
+  - id: q60
+    split: dev
+    question: Welche Wasserdampf-Diffusionswiderstandszahl hat Kalksandstein?
+    answerable: false
+    reference: Nicht im Korpus.

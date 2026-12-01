@@ -1,0 +1,6 @@
+# Checker and prompts that produced the recorded answer replies (all live runs used checker
+# v1). `baulens retrieval answer --source live` updates this file.
+checker_version: 1
+prompt_versions:
+- answer-v1+a617d8cb
+- answer-v2+333bcba2

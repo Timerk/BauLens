@@ -1,0 +1,45 @@
+# Miniature question set for the smoke test (fixture corpus only).
+version: 1
+questions:
+  - id: q01
+    split: dev
+    question: Wie lange wird die Oberfläche von Estrichbeton feucht gehalten?
+    answerable: true
+    reference: Mindestens sieben Tage.
+    evidence:
+      - doc: estrichbeton
+        quote: Die Oberfläche wird mindestens sieben Tage feucht gehalten
+  - id: q02
+    split: test
+    question: Wie hoch ist der Wasserzementwert von Estrichbeton?
+    answerable: true
+    reference: 0,45.
+    evidence:
+      - doc: estrichbeton
+        quote: Der Wasserzementwert liegt bei 0,45.
+  - id: q03
+    split: test
+    question: Seit wie vielen Jahren wird Lehm als Baustoff verwendet?
+    answerable: true
+    reference: Seit über 9000 Jahren.
+    evidence:
+      - doc: lehmputz
+        quote: Lehm wird seit über 9000 Jahren als Baustoff verwendet.
+  - id: q04
+    split: test
+    question: Wie hoch darf der Anteil von Ziegelsplitt in einer Mischung sein?
+    answerable: true
+    reference: Höchstens 25 Prozent.
+    evidence:
+      - doc: ziegelsplitt
+        quote: Sein Anteil an einer Mischung beträgt höchstens 25 Prozent.
+  - id: q05
+    split: test
+    question: Welche Farbe hat Lehmputz nach dem Trocknen?
+    answerable: false
+    reference: Nicht im Fixture-Korpus.
+  - id: q06
+    split: dev
+    question: Welche Wärmeleitfähigkeit hat Ziegelsplitt?
+    answerable: false
+    reference: Nicht im Fixture-Korpus.

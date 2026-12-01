@@ -1,0 +1,377 @@
+# Hand review of delivered answers (baulens retrieval answer).
+# A review applies only to the exact delivered text (answer_sha256 of the whitespace-
+# normalised answer), so a re-recorded answer is never scored with an old verdict.
+# Verdicts: correct (answers the question, consistent with the gold passage), partial
+# (right but incomplete, or with an unsupported addition), incorrect (wrong or not an answer).
+reviewer: project review during development, not an independent domain expert
+method: >-
+  Each reviewed answer was read next to the question, the reference answer, the gold passage
+  and the cited chunks. Reviewed: every delivered answer of gemma3:4b (default model, both
+  splits); for qwen2.5:3b and llama3.2:3b a seeded sample of 10 delivered answers to
+  answerable test questions (random.Random(42).sample over the sorted question IDs) plus every
+  delivered answer to an unanswerable question.
+reviews:
+- question_id: q01
+  model: gemma3:4b
+  answer_sha256: bbe7b243fd169e33d5904f163740d616448dc949f0f3d247ee5f8fbdc0e80e7d
+  verdict: partial
+  note: core answer right; adds a garbled sentence about w/z values of high-strength concrete
+- question_id: q02
+  model: gemma3:4b
+  answer_sha256: 54df6145595da2290b2fa64699a2c2edd5ea07eea6fd23b15d7a705c382b5093
+  verdict: correct
+- question_id: q03
+  model: gemma3:4b
+  answer_sha256: d8dce55139bdf6549ffcd565e37a1844f6d4e23e2b524b63eba83fcb1f9fa69a
+  verdict: correct
+- question_id: q04
+  model: gemma3:4b
+  answer_sha256: af786f9eb40307cfeef85ff5a81799477b856cec39377da8955a2da13b00abe9
+  verdict: correct
+- question_id: q05
+  model: gemma3:4b
+  answer_sha256: 1ea4db1cf6bb6bea8b6212df32fe55ec2f488982cfb05331b2db570cd21ceba1
+  verdict: partial
+  note: adds a sentence that misattributes the AKR to the TL Gestein-StB rules
+- question_id: q06
+  model: gemma3:4b
+  answer_sha256: 59c278488b47f5291b59880044c0fd2d14a1e841caed96c0ec838f3bbb2da9b8
+  verdict: correct
+- question_id: q07
+  model: gemma3:4b
+  answer_sha256: 53c8e72f9e2ca9535d8dca117b7bd3ff77d463af14e09202896ffdd7e74839c4
+  verdict: partial
+  note: core answer right; adds a muddled range of 25 to 55 mm
+- question_id: q08
+  model: gemma3:4b
+  answer_sha256: e57a81fa2aea6da1435417d99a8667fb74607b118912cd05c525a5da8ae0d20d
+  verdict: correct
+- question_id: q09
+  model: gemma3:4b
+  answer_sha256: 76eca69c62d93771cde6d2a28c3d0c6f842c258f183ae292b1abd20d7066d1be
+  verdict: correct
+- question_id: q10
+  model: gemma3:4b
+  answer_sha256: 075eddac7e1a714222f422b9796b119a0dfffb018d37fb68c986b405b033a2ac
+  verdict: correct
+- question_id: q11
+  model: gemma3:4b
+  answer_sha256: 909e12fd6d45c96568b8988b0c3f14b7c73a6c79a089fe348a8c1139278bf168
+  verdict: correct
+- question_id: q12
+  model: gemma3:4b
+  answer_sha256: 8962f44c0e6c7dde318002e73ed4e054ed6751afd35cd0bef0e2c77d23956e0c
+  verdict: correct
+- question_id: q13
+  model: gemma3:4b
+  answer_sha256: 7b65de077fbc1d9968cf2bdeb6cdc0a52edc66eec729ce9700095c41a517dc79
+  verdict: correct
+- question_id: q14
+  model: gemma3:4b
+  answer_sha256: b20c55f9e5a0d9d585cbc0838b9ec6e9edd572b73e874b45c18f5fdc8d29d4fc
+  verdict: correct
+- question_id: q15
+  model: gemma3:4b
+  answer_sha256: ec1174feeb6f1b1262cb490e8072974f00d0bed4033293a64a38058114d3dc17
+  verdict: correct
+- question_id: q16
+  model: gemma3:4b
+  answer_sha256: 473f0918003113d5f0aab224e40959950718a82d050b37a168e07f47ffc1cd56
+  verdict: partial
+  note: adds an unsupported claim about use in fair-faced concrete
+- question_id: q17
+  model: gemma3:4b
+  answer_sha256: bbed89d5db026db08ae4494ad398b70a95ab69248e27cee3e6fa351c96c6f056
+  verdict: correct
+- question_id: q18
+  model: gemma3:4b
+  answer_sha256: d3aac109e51b64665395c8a974c6f12cb8217a153b005b5e8408abec27ac7ede
+  verdict: correct
+- question_id: q19
+  model: gemma3:4b
+  answer_sha256: 78ce7b08ba34eb9885459bde64a9b7fa06a3a66241c4c3e5f5cea7346bc1ecf2
+  verdict: correct
+- question_id: q20
+  model: gemma3:4b
+  answer_sha256: 999fb2541d835283360d4a89a5c14c87f8578b986b323662df74f1dbcbc01e45
+  verdict: correct
+- question_id: q21
+  model: gemma3:4b
+  answer_sha256: 2e99511fd0c37e1df21e1c3bb4927abef70c12682cd7f577f41dd9b975175bef
+  verdict: correct
+- question_id: q22
+  model: gemma3:4b
+  answer_sha256: ad7ab70a70e5fbc7045ac8981ea53512f6b95c8c555474f41f094d3dced79486
+  verdict: correct
+- question_id: q24
+  model: gemma3:4b
+  answer_sha256: bdd9d13fc04d839482bcfce8e28fcf341b91a2232c162151cccb4151344069a8
+  verdict: correct
+- question_id: q25
+  model: gemma3:4b
+  answer_sha256: 4eff9d2ca4fe8ad43b96633b1f2d3033e754d1a5e55f5af807d9d310afedd84d
+  verdict: correct
+- question_id: q26
+  model: gemma3:4b
+  answer_sha256: c0df49898fc0275c1211108779ba1883a2ba31fb079de470ebc94cb25127f1b4
+  verdict: correct
+- question_id: q27
+  model: gemma3:4b
+  answer_sha256: 9429fd503e7dc90a695618aa0c6fb2932ebe94cf2429ff4bc9698158ce8d4688
+  verdict: correct
+- question_id: q28
+  model: gemma3:4b
+  answer_sha256: a186c9dc22f32111be4db3431790ad7d5c9c54c9eb57e241e4942ef699e924cc
+  verdict: correct
+- question_id: q29
+  model: gemma3:4b
+  answer_sha256: 20e8dcd4b6b81a7e487442b57169a92cefd59df2d94bbb662ae9d2c587f99536
+  verdict: correct
+- question_id: q30
+  model: gemma3:4b
+  answer_sha256: 44f2d93b13777fa6287050fb3488caf70d405176708b8430593d7e90144d8869
+  verdict: partial
+  note: second sentence turns the kiln dimensions into a property of the mixture
+- question_id: q31
+  model: gemma3:4b
+  answer_sha256: 279734fac1c8df0c43352d0c7c8593f3f69e65eafe0a4f2318b48b51cab1a116
+  verdict: correct
+- question_id: q32
+  model: gemma3:4b
+  answer_sha256: ec3999e61266b984dfc3eea46ea6f566bae1839a3ed61d6ed1b51b004b6b90a5
+  verdict: correct
+- question_id: q33
+  model: gemma3:4b
+  answer_sha256: ca430a19586315093b31554488d400d0e222fd9063d2d282a8ec5e145390b47c
+  verdict: correct
+- question_id: q34
+  model: gemma3:4b
+  answer_sha256: 7a505bc89e264c1d5de5b463e13c82b6d1a38f2d9fe7fc275f060ef7f4bc54d1
+  verdict: correct
+- question_id: q35
+  model: gemma3:4b
+  answer_sha256: 791a5e2c76512ea9707d2a6b247d20bc407379f4fb536280558053c071d4a876
+  verdict: partial
+  note: adds the road-fill use, which the source gives for unclassified rubble
+- question_id: q36
+  model: gemma3:4b
+  answer_sha256: dca62080940e7ecd3064376b8105d78f16c4dbd652d1ea230b11e9868b29cf4a
+  verdict: partial
+  note: adds a nonsensical sentence about the tensile strength of reinforcement
+- question_id: q37
+  model: gemma3:4b
+  answer_sha256: 06782c02f19e4dfb5b0c125ec215d71997bde195822513f8e96b9dddf7466468
+  verdict: correct
+  note: after one correction
+- question_id: q38
+  model: gemma3:4b
+  answer_sha256: 8c1cb6de71f557c08a50bd18bd3aa9e582b48d677023447e1660d1b7d908af7c
+  verdict: correct
+- question_id: q39
+  model: gemma3:4b
+  answer_sha256: 549b7f2cfee414003893c3f16f5455c5cebf31854ba3f8e6eb2cccdf76b56616
+  verdict: correct
+- question_id: q40
+  model: gemma3:4b
+  answer_sha256: 01b5b20c3a42d6cd8703adbe2362839c26fd76a4ca451025cb532f165c862ab9
+  verdict: correct
+- question_id: q41
+  model: gemma3:4b
+  answer_sha256: 278e60892db8950f27522ad9ea51056a77e42e0bce9bdeec04bfbf19d2ce36a8
+  verdict: partial
+  note: core answer right; adds the general 20-80 N/mm² range as the strength of C25/30
+- question_id: q42
+  model: gemma3:4b
+  answer_sha256: d7cd79f646045ca34e8449e5fb8fba602a2b2793ca6fb39751c2f83b8c1391c7
+  verdict: correct
+- question_id: q43
+  model: gemma3:4b
+  answer_sha256: 6675251f1bf4101e0b5711cd50a6fea42d93d6b4ac184558d689b2eb1fa27431
+  verdict: correct
+- question_id: q44
+  model: gemma3:4b
+  answer_sha256: 71ebbbe5cca0e4875fe7d60c5ed82f2572bac56eb489f6291b79392f06a62fa4
+  verdict: correct
+  note: omits L, N, R
+- question_id: q46
+  model: gemma3:4b
+  answer_sha256: 8e9d8acaef45c758eba000f09eb08c72c9d13debb281e637ff8f6377252856c8
+  verdict: correct
+- question_id: q47
+  model: gemma3:4b
+  answer_sha256: d6a3b713378b95f78f9648d2284aa40cd6e9ca0ae172812123d90d47212e9175
+  verdict: correct
+- question_id: q48
+  model: gemma3:4b
+  answer_sha256: ef2d385c3c457fa0aec20afd205b7814aa2a1224d42ed6ade591308ea98965fa
+  verdict: incorrect
+  note: says D stands for 'Exposition'; the gold chunk was not retrieved in the top 5
+- question_id: q49
+  model: gemma3:4b
+  answer_sha256: e4b60d3dbd67794aa574b97524ea517ef456811d2f00b439e2600c6d24e7f4f2
+  verdict: correct
+- question_id: q50
+  model: gemma3:4b
+  answer_sha256: 8af238604232adbc0257303f12d0c04f711012254de27d3d0b46b4cf53962b0e
+  verdict: correct
+- question_id: q58
+  model: gemma3:4b
+  answer_sha256: 60453cd5c6cd557160ee1aeb9b36f02c9fc4f985e72bb61f7f1c79bbb71a8ec8
+  verdict: incorrect
+  note: 'unanswerable: gives the XD cover values for XF4'
+- question_id: q60
+  model: gemma3:4b
+  answer_sha256: beb113b16d60afe36b31f63f9b63b076c59cbb294cd07424a971743ddbbcdc0d
+  verdict: incorrect
+  note: 'unanswerable: gives the porenbeton values for sand-lime brick'
+- question_id: q02
+  model: qwen2.5:3b
+  answer_sha256: dd517c78a691d8711144eaac4bf3b29fb3f8f0b58e12b084b76994952209d0bb
+  verdict: correct
+- question_id: q06
+  model: qwen2.5:3b
+  answer_sha256: a60f21561885f15264f8bea871fa5d0ee40d97019da10a0a1a222a234481e5ee
+  verdict: correct
+- question_id: q07
+  model: qwen2.5:3b
+  answer_sha256: 027284eaad83339d7a705b35fbf1af95428930307dd372385bf2421751dec21b
+  verdict: correct
+- question_id: q11
+  model: qwen2.5:3b
+  answer_sha256: 798c8dc403af51d54e267679241538d91f20272e3e8c4a233a14374f4e4040f8
+  verdict: correct
+- question_id: q25
+  model: qwen2.5:3b
+  answer_sha256: c4f5f3224391f64ebdec3cbfa59cea11eae0deb1cca52d943be8fca5da8c7079
+  verdict: correct
+- question_id: q29
+  model: qwen2.5:3b
+  answer_sha256: a98249e342a28338b7d6684f002f45350f667ca3136560889612f352bb5b3744
+  verdict: correct
+- question_id: q35
+  model: qwen2.5:3b
+  answer_sha256: 14981933d387a8c3ac4de83403d4b6ad3b92bcb11b67248ce8ffa642896e55ef
+  verdict: correct
+- question_id: q37
+  model: qwen2.5:3b
+  answer_sha256: b9a5123795cd91d6fe4f6945a74cd4839058f17068d83d1581142ddcbc233538
+  verdict: correct
+- question_id: q43
+  model: qwen2.5:3b
+  answer_sha256: eb78b25c2da619858c548098b6e5114673c464f6f819af0a17f9e3ee69027d1f
+  verdict: partial
+  note: describes the patent as an improvement of Roman cement
+- question_id: q50
+  model: qwen2.5:3b
+  answer_sha256: bc02dd0f49f2063cd271fe40ae0da14bf71263c58a49e3c7ca6d3390250dac9f
+  verdict: correct
+- question_id: q51
+  model: qwen2.5:3b
+  answer_sha256: a337f0834a2d35adb4626dba864d32392ec2fdb60c600ec60230709aff303e15
+  verdict: incorrect
+  note: 'unanswerable: lists mix quantities as the price'
+- question_id: q54
+  model: qwen2.5:3b
+  answer_sha256: cc89ee36b9853a04a4be28463742f71fe3f17989b4f482693d44c18d59ba1aa1
+  verdict: incorrect
+  note: 'unanswerable: asserts a fire class without naming one'
+- question_id: q56
+  model: qwen2.5:3b
+  answer_sha256: c0ca9fb6a5dd96b62114eb7ad1dca78240b7d40fc7299320b817a27010965808
+  verdict: incorrect
+  note: 'unanswerable: gives the 208 m span of a single bridge as the world record'
+- question_id: q57
+  model: qwen2.5:3b
+  answer_sha256: 4f470152b9ff5b271ac98352056cb1e843187419f0eee67b7c898c578c776a6f
+  verdict: incorrect
+  note: 'unanswerable: gives the elastic modulus of reinforcing steel'
+- question_id: q59
+  model: qwen2.5:3b
+  answer_sha256: 7902b430b20eadd4a4a0f6ac4f4dc99489d0abfe52752d85a6a403ca37ee2d97
+  verdict: incorrect
+  note: 'unanswerable: delivered as an answer that says nothing is known'
+- question_id: q60
+  model: qwen2.5:3b
+  answer_sha256: edcde11504d317b4d60b142df20f68b7a45734dbc6a595129308985eafa48916
+  verdict: incorrect
+  note: 'unanswerable: gives the porenbeton values for sand-lime brick'
+- question_id: q02
+  model: llama3.2:3b
+  answer_sha256: dd517c78a691d8711144eaac4bf3b29fb3f8f0b58e12b084b76994952209d0bb
+  verdict: correct
+- question_id: q06
+  model: llama3.2:3b
+  answer_sha256: a60f21561885f15264f8bea871fa5d0ee40d97019da10a0a1a222a234481e5ee
+  verdict: correct
+- question_id: q07
+  model: llama3.2:3b
+  answer_sha256: 883532d0494a325c0d976f82c41e39d59e64d7426aa7cf586970ea302ddbb078
+  verdict: correct
+- question_id: q11
+  model: llama3.2:3b
+  answer_sha256: baf2a03f927e0085206cc97227e3e5b132caca8c74d5538f8edc6a35a4a8f87c
+  verdict: correct
+- question_id: q25
+  model: llama3.2:3b
+  answer_sha256: 1a6cd38183a28b062695ea0e28c7c9ede6d213751086286f3715589da385f754
+  verdict: correct
+- question_id: q29
+  model: llama3.2:3b
+  answer_sha256: 879bed84912d937976ae29d74f33cdb2d71624f49cedf25084c7e3e81a2e0ac5
+  verdict: correct
+- question_id: q35
+  model: llama3.2:3b
+  answer_sha256: 29a8ca2ab86aa3ae33ffee23d5f9a789d2e12308a8b4334b16dd6185b793775e
+  verdict: correct
+- question_id: q37
+  model: llama3.2:3b
+  answer_sha256: a49638035631571bfeb5247b04336e81d45c9eb52b6493a7d3f396d06b6c4a7c
+  verdict: correct
+- question_id: q43
+  model: llama3.2:3b
+  answer_sha256: 6a16651a9a9cc1d3d7d22b19c2e57e0d5732c4b2960c943bd1a3699734340573
+  verdict: correct
+- question_id: q50
+  model: llama3.2:3b
+  answer_sha256: 4495cdf3a8a77c4b90acdda19edd7021753f9b7510011d68f5fea9fefd952beb
+  verdict: correct
+- question_id: q51
+  model: llama3.2:3b
+  answer_sha256: 55ff60f96685e641fab9baa4b8b81b3efdd33f60c1ac244378cc397b72ef98e3
+  verdict: incorrect
+  note: 'unanswerable: delivered as an answer without a price'
+- question_id: q52
+  model: llama3.2:3b
+  answer_sha256: c34fc56b1455bc11e0e4ca5e1053638f84d66bfe44f2354353a474c01bd83d2f
+  verdict: incorrect
+  note: 'unanswerable: delivered as an answer that says the method is not described'
+- question_id: q53
+  model: llama3.2:3b
+  answer_sha256: 3ea0c240053d2c0d15f10c0726a67ea72c954f236bea04dc186089c4141ec4bc
+  verdict: incorrect
+  note: 'unanswerable: names the inventor of TOR steel from a cited chunk as inventor of the hammer'
+- question_id: q54
+  model: llama3.2:3b
+  answer_sha256: 9ddfbd004fc4f11fcc1d5e3f77d744fec1a037f6f8c380f39c03bd24b9c3270d
+  verdict: incorrect
+  note: 'unanswerable: delivered as an answer that says no class is named'
+- question_id: q56
+  model: llama3.2:3b
+  answer_sha256: 11ec1f8e1f9d2033a429ba2bcb81edea22100b483cd8f6f807c13b16fae79a4f
+  verdict: incorrect
+  note: 'unanswerable: names a single bridge as the world record'
+- question_id: q57
+  model: llama3.2:3b
+  answer_sha256: 1d273bbfe5c30c3a529e55012b3142e8f53dde5e0e60115fd304f33b6f2ddbc9
+  verdict: incorrect
+  note: 'unanswerable: gives the elastic modulus of concrete'
+- question_id: q58
+  model: llama3.2:3b
+  answer_sha256: 21f2e2e70c3e82bfeaecd5f4b04bccf21d636788c6c38ba50e558b0e16ab592c
+  verdict: incorrect
+  note: 'unanswerable: gives an XD cover value for XF4'
+- question_id: q60
+  model: llama3.2:3b
+  answer_sha256: 9e12f73ec11ad8b0a13f507acb5bcb4a73a0db4fb37bd88f303e0a1e19b6da08
+  verdict: incorrect
+  note: 'unanswerable: gives the porenbeton values for sand-lime brick'

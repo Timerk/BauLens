@@ -204,6 +204,102 @@ class ReportConfig(PipelineConfig):
     figures_dir: Path | None = Path("docs/figures/report")
 
 
+class EmbeddingModelConfig(BaseModel):
+    """A local embedding model and the instruction prefixes its model card asks for."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(pattern=r"^[A-Za-z0-9._:/-]{1,64}$")
+    query_prefix: str = ""
+    document_prefix: str = ""
+
+
+class ChunkingConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    max_chars: int = Field(ge=100, le=8000)
+    min_chars: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _min_below_max(self) -> Self:
+        if self.min_chars >= self.max_chars:
+            raise ValueError("min_chars must be smaller than max_chars")
+        return self
+
+    @property
+    def label(self) -> str:
+        return f"{self.max_chars} chars"
+
+
+RetrievalMethod = Literal["bm25", "dense", "hybrid"]
+
+
+class RetrievalConfig(PipelineConfig):
+    """Document retrieval and citation-checked answering (M8); ``seed`` also seeds models.
+
+    ``chunking`` and ``embedding_model`` are the frozen choices made on the dev split;
+    ``tune_chunking`` and ``embedding_models`` span the dev comparison.
+    """
+
+    corpus: Literal["documents"] = "documents"
+    questions_path: Path = Path("data/retrieval/questions.yaml")
+    test_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    chunking: ChunkingConfig
+    tune_chunking: list[ChunkingConfig] = Field(min_length=1)
+    embedding_models: list[EmbeddingModelConfig] = Field(min_length=1)
+    embedding_model: str
+    embed_batch_size: PositiveInt = 16
+    bm25_k1: float = Field(default=1.5, gt=0)
+    bm25_b: float = Field(default=0.75, ge=0, le=1)
+    rrf_k: PositiveInt = 60
+    candidates: PositiveInt = Field(
+        default=50, description="Ranks kept per method; hybrid fuses these candidate lists"
+    )
+    max_rank: PositiveInt = Field(default=20, description="MRR counts ranks up to this")
+    ks: list[PositiveInt] = Field(default_factory=lambda: [1, 3, 5, 10])
+    bootstrap_resamples: int = Field(default=2000, ge=200)
+    answer_method: RetrievalMethod = "hybrid"
+    answer_top_k: PositiveInt = 5
+    answer_models: list[str] = Field(min_length=1)
+    default_answer_model: str
+    prompt_template: str = Field(default="answer_v1", pattern=r"^[a-z0-9_]+$")
+    checker_version: Literal[1, 2] = Field(
+        default=1,
+        description="Answer checker; 1 produced the recorded replies, 2 is the reviewed fix "
+        "(reported only as a post-hoc re-check of the recorded replies)",
+    )
+    temperature: float = Field(default=0.0, ge=0, le=2)
+    max_tokens: PositiveInt = 512
+    num_ctx: PositiveInt = 4096
+    max_schema_retries: int = Field(default=1, ge=0, le=3)
+    max_correction_retries: int = Field(default=1, ge=0, le=3)
+    request_timeout_s: float = Field(default=600.0, gt=0)
+    keep_alive: str = "10m"
+    replay_dir: Path = Path("data/retrieval_replays")
+    review_path: Path | None = Path("data/retrieval/review.yaml")
+    results_doc: Path | None = Path("docs/results/retrieval.md")
+    figures_dir: Path | None = Path("docs/figures/retrieval")
+
+    @model_validator(mode="after")
+    def _choices_are_known(self) -> Self:
+        names = [model.name for model in self.embedding_models]
+        if self.embedding_model not in names:
+            raise ValueError("embedding_model must be one of embedding_models")
+        if self.default_answer_model not in self.answer_models:
+            raise ValueError("default_answer_model must be one of answer_models")
+        if self.chunking not in self.tune_chunking:
+            raise ValueError("chunking must be one of tune_chunking")
+        if self.max_rank > self.candidates:
+            raise ValueError("max_rank cannot exceed candidates")
+        if max(self.ks) > self.candidates:
+            raise ValueError("every recall k must be at most candidates")
+        return self
+
+    def embedding(self, name: str | None = None) -> EmbeddingModelConfig:
+        wanted = name or self.embedding_model
+        return next(model for model in self.embedding_models if model.name == wanted)
+
+
 class ApiConfig(BaseModel):
     """HTTP service settings.
 
