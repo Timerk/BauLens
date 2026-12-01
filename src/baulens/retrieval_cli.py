@@ -15,7 +15,7 @@ from baulens.report.clients import LLMError
 
 if TYPE_CHECKING:
     from baulens.retrieval.corpus import Document
-    from baulens.retrieval.pipeline import Index
+    from baulens.retrieval.pipeline import Index, RankingStore
     from baulens.retrieval.questions import Question, QuestionSet, Split
     from baulens.retrieval.search import Ranking
 
@@ -216,8 +216,12 @@ def _frozen_rankings(
     source: Source,
     progress: Callable[[str], None] | None,
     record: bool = True,
-) -> tuple["Index", dict[str, "Ranking"]]:
-    """Index of the frozen chunking and the ``answer_method`` ranking of every question."""
+    save: bool = True,
+) -> tuple["Index", dict[str, "Ranking"], "RankingStore"]:
+    """Index of the frozen chunking and the ``answer_method`` ranking of every question.
+
+    With ``save=False`` new dense rankings stay in the returned store until the caller saves.
+    """
     from baulens.retrieval.embeddings import OllamaEmbedder
     from baulens.retrieval.pipeline import (
         DenseSearch,
@@ -263,9 +267,9 @@ def _frozen_rankings(
     finally:
         if embedder is not None:
             embedder.close()
-    if record and source is Source.LIVE:
+    if save and record and source is Source.LIVE:
         store.save()
-    return index, rankings[config.answer_method]
+    return index, rankings[config.answer_method], store
 
 
 @retrieval_app.command("answer")
@@ -294,41 +298,74 @@ def retrieval_answer(
     from baulens.report.clients import OllamaClient
     from baulens.report.replay import RecordingClient, ReplayClient
     from baulens.retrieval.answer_eval import (
+        ReplayConflictError,
         answer_replay_dir,
-        load_manifest,
+        check_manifest,
+        contexts_for,
         load_reviews,
+        merged_replays,
         recheck,
         recheck_table,
+        recorded_keys,
         replay_misses,
         run_answers,
-        save_replays,
         score_answers,
         update_manifest,
     )
-    from baulens.retrieval.answering import load_prompt
+    from baulens.retrieval.answering import first_call_key, load_prompt
     from baulens.retrieval.checker import LATEST_CHECKER
     from baulens.retrieval.docs import write_answer_docs
+    from baulens.retrieval.files import write_text_atomic
 
     config = _config(config_path)
     if prompt is not None and prompt != config.prompt_template:
         config = config.model_copy(update={"prompt_template": prompt})
         update_docs = False
     console = _console()
+    live = source is Source.LIVE
+    # Everything that can refuse the run is checked before any ranking, generation or write.
+    try:
+        answer_prompt = load_prompt(config.prompt_template)
+    except (OSError, KeyError, ValueError) as error:
+        typer.echo(f"Unknown prompt {config.prompt_template}: {error}", err=True)
+        raise typer.Exit(code=2) from error
+    directory = answer_replay_dir(config)
+    problem = check_manifest(
+        directory, config.checker_version, answer_prompt.prompt_version, live=live
+    )
+    if problem is not None:
+        typer.echo(f"Refused: {problem}. Nothing was changed.", err=True)
+        raise typer.Exit(code=2)
     questions = _questions(config)
     wanted = set(_splits(split))
     subset = [q for q in questions.questions if q.split in wanted]
-    index, rankings = _frozen_rankings(
-        config, subset, source=source, progress=lambda line: _say(console, line)
-    )
     chosen = models or config.answer_models
     unknown = sorted(set(chosen) - set(config.answer_models))
     if unknown:
         typer.echo(f"Unknown answer models {unknown}; add them to the config.", err=True)
         raise typer.Exit(code=2)
-    directory = answer_replay_dir(config)
+    index, rankings, store = _frozen_rankings(
+        config, subset, source=source, progress=lambda line: _say(console, line), save=False
+    )
     host = str(Settings().ollama_host)
     reviews = load_reviews(project_path(config.review_path) if config.review_path else None)
-    if source is Source.LIVE:
+    if live:
+        existing = []
+        for model in chosen:
+            keys = recorded_keys(directory, model)
+            for question in subset:
+                contexts = contexts_for(rankings[question.id], index.by_id, config.answer_top_k)
+                key = first_call_key(model, question.question, contexts, answer_prompt)
+                if key in keys:
+                    existing.append(f"{model} {question.id}")
+        if existing:
+            typer.echo(
+                "Refused: replies are already recorded for " + ", ".join(existing) + ". "
+                "Recorded replies are never replaced; nothing was changed.",
+                err=True,
+            )
+            raise typer.Exit(code=2)
+        recorders = []
         for model in chosen:
             inner = OllamaClient(
                 host, model, timeout_s=config.request_timeout_s, keep_alive=config.keep_alive
@@ -345,21 +382,17 @@ def retrieval_answer(
                 )
             finally:
                 inner.close()
-                save_replays(directory, recorder)
-                update_manifest(
-                    directory,
-                    config.checker_version,
-                    load_prompt(config.prompt_template).prompt_version,
-                )
-    manifest = load_manifest(directory)
-    if manifest is not None and manifest.checker_version != config.checker_version:
-        typer.echo(
-            f"The recorded replies were produced with checker v{manifest.checker_version}, the "
-            f"config asks for v{config.checker_version}. Other checker versions are reported "
-            "only as a re-check of the recorded replies.",
-            err=True,
-        )
-        raise typer.Exit(code=2)
+            recorders.append(recorder)
+        # Only a complete run is written; each file is replaced atomically.
+        try:
+            merged = [merged_replays(directory, recorder) for recorder in recorders]
+        except ReplayConflictError as error:
+            typer.echo(f"Refused: {error}. Nothing was changed.", err=True)
+            raise typer.Exit(code=2) from error
+        for path, text in merged:
+            write_text_atomic(path, text)
+        update_manifest(directory, config.checker_version, answer_prompt.prompt_version)
+        store.save()
     rows = []
     rechecks = []
     all_results = {}
@@ -429,7 +462,7 @@ def retrieval_ask(
         typer.echo("BAULENS_LLM_MODE=replay: live answers are disabled.", err=True)
         raise typer.Exit(code=2)
     asked = Question(id="q000", question=question, answerable=False, reference="")
-    index, rankings = _frozen_rankings(
+    index, rankings, _ = _frozen_rankings(
         config, [asked], source=Source.LIVE, progress=None, record=False
     )
     contexts = [index.by_id[chunk_id] for chunk_id, _ in rankings[asked.id][: config.answer_top_k]]

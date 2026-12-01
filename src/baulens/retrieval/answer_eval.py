@@ -25,11 +25,11 @@ from baulens.report.replay import (
     ReplayRecord,
     load_records,
     replay_path,
-    write_records,
 )
 from baulens.retrieval.answering import AnswerResult, answer_question, load_prompt
 from baulens.retrieval.checker import CheckerVersion, check_answer
 from baulens.retrieval.chunking import Chunk
+from baulens.retrieval.files import write_text_atomic
 from baulens.retrieval.metrics import Estimate, wilson
 from baulens.retrieval.questions import Question, gold_chunks
 from baulens.retrieval.search import Ranking
@@ -133,6 +133,37 @@ def load_manifest(directory: Path) -> ReplayManifest | None:
         return ReplayManifest.model_validate(yaml.safe_load(handle))
 
 
+def check_manifest(
+    directory: Path, checker_version: int, prompt_version: str, *, live: bool
+) -> str | None:
+    """Why a run with this checker and prompt may not use the recordings, or ``None``.
+
+    Replay needs recordings of the same checker and prompt; a live run may add a new prompt
+    but never mix checker versions, whose correction paths differ.
+    """
+    manifest = load_manifest(directory)
+    if manifest is None:
+        return None if live else f"no recording manifest in {directory}"
+    if manifest.checker_version != checker_version:
+        return (
+            f"the recorded replies were produced with checker v{manifest.checker_version}, the "
+            f"config asks for v{checker_version}; other checker versions are reported only as "
+            "a re-check of the recorded replies"
+        )
+    if not live and prompt_version not in manifest.prompt_versions:
+        return f"no recorded replies for prompt {prompt_version}"
+    return None
+
+
+class ReplayConflictError(ValueError):
+    """A live run would change replies that are already recorded."""
+
+
+def recorded_keys(directory: Path, model: str) -> set[str]:
+    path = replay_path(directory, model)
+    return {record.key for record in load_records(path)} if path.exists() else set()
+
+
 def update_manifest(directory: Path, checker_version: int, prompt_version: str) -> None:
     """Record a live run; refuses to mix replies produced by different checkers."""
     manifest = load_manifest(directory)
@@ -146,20 +177,33 @@ def update_manifest(directory: Path, checker_version: int, prompt_version: str) 
     text = yaml.safe_dump(
         {"checker_version": checker_version, "prompt_versions": prompts}, sort_keys=False
     )
-    (directory / MANIFEST).write_text(
-        "# Written by `baulens retrieval answer --source live`.\n" + text,
-        encoding="utf-8",
-        newline="\n",
+    write_text_atomic(
+        directory / MANIFEST, "# Written by `baulens retrieval answer --source live`.\n" + text
     )
 
 
-def save_replays(directory: Path, client: RecordingClient) -> Path:
-    """Merge new records into the model's replay file (same key: newest wins)."""
+def merged_replays(directory: Path, client: RecordingClient) -> tuple[Path, str]:
+    """The model's replay file with the new records added, as text; nothing is written.
+
+    Raises :class:`ReplayConflictError` if a new record has the key of a recorded one:
+    recorded replies are never replaced.
+    """
     path = replay_path(directory, client.model)
     existing = {record.key: record for record in load_records(path)} if path.exists() else {}
-    existing.update({record.key: record for record in client.records})
-    records: list[ReplayRecord] = list(existing.values())
-    write_records(path, records)
+    clashes = sorted({r.case_id for r in client.records if r.key in existing})
+    if clashes:
+        raise ReplayConflictError(
+            f"{client.model}: replies for {', '.join(clashes)} are already recorded"
+        )
+    records: list[ReplayRecord] = [*existing.values(), *client.records]
+    ordered = sorted(records, key=lambda record: (record.case_id, record.call))
+    return path, "".join(record.model_dump_json() + "\n" for record in ordered)
+
+
+def save_replays(directory: Path, client: RecordingClient) -> Path:
+    """Add new records to the model's replay file atomically; recorded replies are kept."""
+    path, text = merged_replays(directory, client)
+    write_text_atomic(path, text)
     return path
 
 

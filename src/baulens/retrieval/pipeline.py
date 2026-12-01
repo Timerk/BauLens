@@ -21,6 +21,7 @@ from baulens.paths import RAW_DATA_DIR, project_path
 from baulens.retrieval.chunking import Chunk, chunk_corpus, index_digest
 from baulens.retrieval.corpus import Document, load_corpus
 from baulens.retrieval.embeddings import Embedder, EmbeddingCache
+from baulens.retrieval.files import write_text_atomic
 from baulens.retrieval.lexical import BM25Index
 from baulens.retrieval.questions import Question
 from baulens.retrieval.search import DenseIndex, Method, Ranking, method_rankings
@@ -115,17 +116,15 @@ class RankingStore:
         return [(chunk_id, score) for chunk_id, score in record.ranking]
 
     def add(self, record: RankingRecord) -> None:
-        self._records[self._key(record)] = record
+        """Add a new ranking; a recorded one is never replaced."""
+        self._records.setdefault(self._key(record), record)
 
     def save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         ordered = sorted(
             self._records.values(),
             key=lambda r: (r.chunking, r.embedding_model, r.question_id, r.index_digest),
         )
-        with self.path.open("w", encoding="utf-8", newline="\n") as handle:
-            for record in ordered:
-                handle.write(record.model_dump_json() + "\n")
+        write_text_atomic(self.path, "".join(r.model_dump_json() + "\n" for r in ordered))
 
 
 def bm25_candidates(index: Index, questions: Sequence[Question], limit: int) -> dict[str, Ranking]:

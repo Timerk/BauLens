@@ -1,12 +1,22 @@
 """Shared fixtures for the retrieval tests: a three-document corpus written for BauLens."""
 
 import hashlib
+import json
+from collections.abc import Sequence
 from pathlib import Path
 
 import yaml
 
 from baulens.config import RetrievalConfig, load_config
-from baulens.retrieval.pipeline import load_documents
+from baulens.report.clients import FakeClient
+from baulens.report.prompting import ChatMessage
+from baulens.report.replay import RecordingClient
+from baulens.retrieval.answer_eval import run_answers, save_replays, update_manifest
+from baulens.retrieval.answering import load_prompt
+from baulens.retrieval.embeddings import HashEmbedder
+from baulens.retrieval.evaluate import evaluate_retrieval
+from baulens.retrieval.pipeline import RankingStore, load_documents
+from baulens.retrieval.questions import load_questions
 
 FIXTURES = Path(__file__).parent / "fixtures" / "retrieval"
 DOCUMENTS = {"estrichbeton": "Estrichbeton", "lehmputz": "Lehmputz", "ziegelsplitt": "Ziegelsplitt"}
@@ -61,3 +71,43 @@ def smoke_config(tmp_path: Path, **updates: object) -> RetrievalConfig:
             **updates,
         }
     )
+
+
+def _script(messages: Sequence[ChatMessage]) -> str:
+    question = messages[1].content.split("Auszüge:")[0]
+    if "Wasserzementwert" in question:
+        return json.dumps(
+            {
+                "beantwortbar": True,
+                "antwort": "Er liegt bei 0,45 [1].",
+                "quellen": ["estrichbeton#2"],
+            }
+        )
+    return json.dumps({"beantwortbar": False, "antwort": "", "quellen": []})
+
+
+def recorded_run(tmp_path: Path):  # type: ignore[no-untyped-def]
+    """Fixture retrieval run with recorded dense rankings and fake-model answers."""
+    config = smoke_config(tmp_path)
+    store = RankingStore(tmp_path / "replays" / "dense_rankings.jsonl")
+    questions = load_questions(FIXTURES / "questions.yaml").questions
+    run = evaluate_retrieval(
+        config,
+        fixture_documents(tmp_path),
+        questions,
+        splits=("dev", "test"),
+        embedder_factory=lambda name: HashEmbedder(model=name),
+        store=store,
+        record=True,
+    )
+    store.save()
+    rankings = {**run.contexts["dev"], **run.contexts["test"]}
+    recorder = RecordingClient(FakeClient(_script))
+    run_answers(config, questions, rankings, run.index.by_id, recorder)
+    save_replays(tmp_path / "replays" / "answers", recorder)
+    update_manifest(
+        tmp_path / "replays" / "answers",
+        config.checker_version,
+        load_prompt(config.prompt_template).prompt_version,
+    )
+    return config, questions, rankings, run.index

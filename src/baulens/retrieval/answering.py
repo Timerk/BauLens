@@ -29,7 +29,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from baulens.config import RetrievalConfig
 from baulens.report.clients import GenerationOptions, LLMClient, LLMError
 from baulens.report.prompting import ChatMessage
-from baulens.report.replay import RecordingClient, ReplayClient, ReplayMissError
+from baulens.report.replay import (
+    RecordingClient,
+    ReplayClient,
+    ReplayMissError,
+    request_key,
+)
 from baulens.retrieval.checker import AnswerCheck, check_answer, describe
 from baulens.retrieval.chunking import Chunk
 
@@ -133,6 +138,19 @@ def parse_answer(text: str) -> AnswerDraft:
         )
         raise DraftError(details) from error
     return draft.model_copy(update={"antwort": draft.antwort.strip()})
+
+
+def first_call_key(
+    model: str, question: str, contexts: Sequence[Chunk], prompt: AnswerPrompt
+) -> str:
+    """Replay key of the first model call for this question, computed without a model."""
+    return request_key(
+        model,
+        initial_messages(question, contexts, prompt),
+        answer_schema([chunk.id for chunk in contexts]),
+        input_sha256=input_sha256(question, contexts),
+        prompt_version=prompt.prompt_version,
+    )
 
 
 def input_sha256(question: str, contexts: Sequence[Chunk]) -> str:

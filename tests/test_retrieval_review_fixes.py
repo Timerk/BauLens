@@ -1,25 +1,20 @@
 """Regression tests for the round-1 review findings of the retrieval module (M8)."""
 
 import io
-import json
-from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 import yaml
-from retrieval_helpers import FIXTURES, fixture_documents, smoke_config
+from retrieval_helpers import FIXTURES, fixture_documents, recorded_run, smoke_config
 from typer.testing import CliRunner
 
 from baulens.cli import app
 from baulens.data.download import DatasetError
-from baulens.report.clients import FakeClient
-from baulens.report.prompting import ChatMessage
-from baulens.report.replay import RecordingClient, ReplayClient, load_records, write_records
+from baulens.report.replay import ReplayClient, load_records, write_records
 from baulens.retrieval.answer_eval import (
     ReplayIncompleteError,
     recheck,
     run_answers,
-    save_replays,
     score_answers,
 )
 from baulens.retrieval.embeddings import HashEmbedder
@@ -31,41 +26,6 @@ from baulens.retrieval_cli import _console
 runner = CliRunner()
 
 
-def _script(messages: Sequence[ChatMessage]) -> str:
-    question = messages[1].content.split("Auszüge:")[0]
-    if "Wasserzementwert" in question:
-        return json.dumps(
-            {
-                "beantwortbar": True,
-                "antwort": "Er liegt bei 0,45 [1].",
-                "quellen": ["estrichbeton#2"],
-            }
-        )
-    return json.dumps({"beantwortbar": False, "antwort": "", "quellen": []})
-
-
-def _recorded(tmp_path: Path):  # type: ignore[no-untyped-def]
-    """Fixture retrieval run with recorded dense rankings and fake-model answers."""
-    config = smoke_config(tmp_path)
-    store = RankingStore(tmp_path / "replays" / "dense_rankings.jsonl")
-    questions = load_questions(FIXTURES / "questions.yaml").questions
-    run = evaluate_retrieval(
-        config,
-        fixture_documents(tmp_path),
-        questions,
-        splits=("dev", "test"),
-        embedder_factory=lambda name: HashEmbedder(model=name),
-        store=store,
-        record=True,
-    )
-    store.save()
-    rankings = {**run.contexts["dev"], **run.contexts["test"]}
-    recorder = RecordingClient(FakeClient(_script))
-    run_answers(config, questions, rankings, run.index.by_id, recorder)
-    save_replays(tmp_path / "replays" / "answers", recorder)
-    return config, questions, rankings, run.index
-
-
 def _drop_record(tmp_path: Path, question_id: str) -> None:
     path = tmp_path / "replays" / "answers" / "fake.jsonl"
     write_records(path, [r for r in load_records(path) if r.case_id != question_id])
@@ -73,7 +33,7 @@ def _drop_record(tmp_path: Path, question_id: str) -> None:
 
 # Finding 2: a missing replay is an error, never an abstention.
 def test_a_replay_miss_is_never_scored(tmp_path: Path) -> None:
-    config, questions, rankings, index = _recorded(tmp_path)
+    config, questions, rankings, index = recorded_run(tmp_path)
     _drop_record(tmp_path, "q05")  # an unanswerable test question
     replay = ReplayClient.from_directory(tmp_path / "replays" / "answers", "fake")
     results = run_answers(config, questions, rankings, index.by_id, replay)
@@ -89,7 +49,7 @@ def test_a_replay_miss_is_never_scored(tmp_path: Path) -> None:
 def test_the_answer_command_fails_on_a_replay_miss(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    config, _, _, _ = _recorded(tmp_path)
+    config, _, _, _ = recorded_run(tmp_path)
     _drop_record(tmp_path, "q05")
     documents = fixture_documents(tmp_path)
     monkeypatch.setattr("baulens.retrieval.pipeline.load_documents", lambda: documents)
@@ -104,7 +64,7 @@ def test_the_answer_command_fails_on_a_replay_miss(
 
 # Finding 3 and the post-hoc re-check: footnote markers no longer reject the recorded reply.
 def test_recheck_uses_the_recorded_final_replies(tmp_path: Path) -> None:
-    config, questions, rankings, index = _recorded(tmp_path)
+    config, questions, rankings, index = recorded_run(tmp_path)
     replay = ReplayClient.from_directory(tmp_path / "replays" / "answers", "fake")
     results = run_answers(config, questions, rankings, index.by_id, replay)
     status = {r.question_id: r.status for r in results}
