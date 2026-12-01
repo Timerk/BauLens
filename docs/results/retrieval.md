@@ -235,12 +235,25 @@ _Post-hoc re-check: checker v2 applied to the final recorded reply of each quest
 
 On test, v2 would reject two delivered `gemma3:4b` answers, q07 and q41. Both attach a unit to
 a number that the cited table gives without one, and both were reviewed as partly correct.
-It would accept q23, whose source spells the unit out ("20 Newton pro Quadratmillimeter").
+It would accept q23, whose source spells the unit out ("20 Newton pro Quadratmillimeter"),
+but only because of the spelled-out unit aliases ("Newton pro Quadratmillimeter" as "N/mm²",
+"Millimeter" as "mm" and a few more). Those aliases were added after the v2 re-check showed
+q23 failing on exactly that spelling, so this result is tuned on a test question; without the
+aliases v2 rejects q23 too.
 On dev it would reject q58 for `gemma3:4b` and `llama3.2:3b`; both answers give the XD cover
 values for the unanswerable XF4 question. v2 does not change the main weakness: all other
 delivered answers to unanswerable questions still pass (test: 0, 4 and 5 of 7 for the three
 models): their numbers occur with the same unit in a cited chunk, or they contain no number
 at all.
+
+**Known limits of checker v2.** It is a rule-based check of the notations listed in
+[`checker.py`](../../src/baulens/retrieval/checker.py): numbers with units, dates, standard
+designations, strength classes, chunk IDs and footnote markers. Numbers written in other ways
+(units or spellings it does not know, values split across sentences) and claims without
+numbers are not checked. Several rules were added after inspecting failures on test questions,
+over three review rounds, and each round found new ways around the previous rules. Which kinds
+of evasion remain is an open problem, and the check makes no claim of robustness against
+answers written to get past it.
 
 ### Examples
 
