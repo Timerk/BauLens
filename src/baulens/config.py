@@ -291,6 +291,8 @@ class RetrievalConfig(PipelineConfig):
             raise ValueError("chunking must be one of tune_chunking")
         if self.max_rank > self.candidates:
             raise ValueError("max_rank cannot exceed candidates")
+        if max(self.ks) > self.candidates:
+            raise ValueError("every recall k must be at most candidates")
         return self
 
     def embedding(self, name: str | None = None) -> EmbeddingModelConfig:

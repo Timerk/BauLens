@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import numpy.typing as npt
 from pydantic import BaseModel, ConfigDict
 
 from baulens.config import ChunkingConfig, RetrievalConfig
@@ -35,7 +36,10 @@ class MethodScore(BaseModel):
     recall: dict[int, Estimate]
     mrr: Estimate
     ranks: dict[str, int | None]
-    """Rank of the first gold chunk per question (``None``: not within ``max_rank``)."""
+    """Rank of the first gold chunk per question among all ``candidates`` (``None``: not
+    among them). recall@k uses these ranks directly; MRR counts only ranks up to
+    ``max_rank``, so changing the MRR cutoff never changes recall."""
+    max_rank: int
 
     @property
     def label(self) -> str:
@@ -72,9 +76,16 @@ def _first_ranks(
     return ranks
 
 
+def _reciprocal(ranks: Sequence[int | None], max_rank: int) -> npt.NDArray[np.float64]:
+    return reciprocal_ranks(
+        [rank if rank is not None and rank <= max_rank else None for rank in ranks]
+    )
+
+
 def score_method(
     ranks: dict[str, int | None],
     *,
+    max_rank: int,
     split: str,
     chunking: str,
     embedding_model: str,
@@ -91,8 +102,9 @@ def score_method(
         method=method,
         questions=len(ordered),
         recall={k: bootstrap(hits(ordered, k), resamples=resamples, seed=seed) for k in ks},
-        mrr=bootstrap(reciprocal_ranks(ordered), resamples=resamples, seed=seed),
+        mrr=bootstrap(_reciprocal(ordered, max_rank), resamples=resamples, seed=seed),
         ranks=ranks,
+        max_rank=max_rank,
     )
 
 
@@ -109,7 +121,10 @@ def _difference(
         recall_at=k,
         recall=paired_difference(hits(a, k), hits(b, k), resamples=resamples, seed=seed),
         mrr=paired_difference(
-            reciprocal_ranks(a), reciprocal_ranks(b), resamples=resamples, seed=seed
+            _reciprocal(a, first.max_rank),
+            _reciprocal(b, first.max_rank),
+            resamples=resamples,
+            seed=seed,
         ),
     )
 
@@ -139,7 +154,15 @@ def evaluate_retrieval(
         index = build_index(documents, chunking, k1=config.bm25_k1, b=config.bm25_b)
         if chunking == config.chunking:
             frozen_index = index
-        problems = unresolved_evidence(questions, list(index.chunks))
+        # Only the gold passages of the questions scored with this chunking are resolved,
+        # so a dev run never depends on test questions.
+        scored = [
+            question
+            for question in questions
+            if question.split in splits
+            and (question.split != "test" or chunking == config.chunking)
+        ]
+        problems = unresolved_evidence(scored, list(index.chunks))
         if problems:
             raise ValueError("gold quotes not found in any chunk:\n" + "\n".join(problems))
         say(f"{chunking.label}: {len(index.chunks)} chunks, index {index.digest[:12]}")
@@ -169,7 +192,8 @@ def evaluate_retrieval(
                         per_method[method] = bm25_score
                         continue
                     per_method[method] = score_method(
-                        _first_ranks(rankings[method], golds, config.max_rank),
+                        _first_ranks(rankings[method], golds, config.candidates),
+                        max_rank=config.max_rank,
                         split=split,
                         chunking=chunking.label,
                         embedding_model=embedding.name,
