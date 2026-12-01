@@ -62,3 +62,50 @@ def test_v1_is_unchanged_for_the_recorded_replies() -> None:
     assert _kinds("Sie beträgt 2,5 cm.", version=1) == set()
     assert _kinds("Es gibt 1.000.5 Proben.", version=1) == set()
     assert "unsupported_number" in _kinds("Es sind 2,5 mm [1].", version=1)
+
+
+def _check(answer: str, source: str) -> set[str]:
+    chunk = Chunk(id="beton#1", doc_id="beton", title="Beton", section="Einleitung", text=source)
+    check = check_answer(answer, ["beton#1"], {"beton#1": chunk}, version=2)
+    return {f"{violation.kind}:{violation.text}" for violation in check.violations}
+
+
+@pytest.mark.parametrize(
+    ("answer", "source"),
+    [
+        ("Der Abstand beträgt 4  cm.", "Der Abstand beträgt 4 mm."),  # double space
+        ("Es sind 4 ℃.", "Es sind 4 %."),  # U+2103 is °C, not %
+        ("Die Last beträgt 4 N.", "Die Last beträgt 4 kN (= Messwert 4)."),  # bare 4 elsewhere
+        ("Die Last beträgt 4 kN.", "Der Anteil beträgt 4 %."),
+        ("Es sind 4 °C.", "Es sind 4 %."),
+        ("Nach DIN EN 206.", "Nach DIN EN 206:2014."),  # edition must match
+        ("Nach DIN EN 206.", "Nach DIN EN 206-1."),  # part must match
+        ("Nach DIN EN 1992-1-1.", "Nach DIN EN 1992-1-1/NA."),  # national annex must match
+        ("Es gibt 1000,,5 Proben.", "Es gibt 1000 Proben und 5 Serien."),  # repeated separator
+        ("Die Festigkeit beträgt [999] MPa.", "Die Festigkeit beträgt 4 MPa."),  # not a footnote
+        ("Die Festigkeit beträgt [999].", "Die Festigkeit beträgt 4 MPa."),  # value position
+        ("Quelle [beton#1-extra]: 4 MPa.", "Die Festigkeit beträgt 4 MPa."),  # not an exact ID
+    ],
+)
+def test_v2_round_two_rejects(answer: str, source: str) -> None:
+    assert _check(answer, source)
+
+
+@pytest.mark.parametrize(
+    ("answer", "source"),
+    [
+        ("Es sind 4 ℃.", "Es sind 4 °C."),
+        ("Es sind 4 Grad Celsius.", "Es sind 4 °C."),
+        ("Es sind 2 N/mm2.", "Es sind 2 N/mm²."),
+        ("Es sind 2 MPa.", "Es sind 2 N/mm2."),
+        ("Es sind 20 N/mm².", "wenigstens 20 Newton pro Quadratmillimeter"),
+        ("Die Last beträgt 4 kN.", "Die Last beträgt 4 kN (= Messwert 4)."),
+        ("Klassen mit 32,5 MPa und 42,5 MPa.", "Klassen mit 32,5, 42,5 und 52,5 MPa."),
+        ("Nach DIN EN 206:2014.", "Nach DIN EN 206:2014."),
+        ("Nach EN 206-1.", "Nach DIN EN 206-1."),  # the national prefix is optional
+        ("Die Festigkeit beträgt 4 MPa [1].", "Die Festigkeit beträgt 4 MPa."),  # footnote
+        ("Quelle [beton#1]: 4 MPa.", "Die Festigkeit beträgt 4 MPa."),
+    ],
+)
+def test_v2_round_two_accepts(answer: str, source: str) -> None:
+    assert _check(answer, source) == set()
