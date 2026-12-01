@@ -20,9 +20,10 @@ def _publish_weights(model_dir: Path, content: bytes) -> Path:
         return publish_generation(staging, model_dir)
 
 
-def test_interrupt_after_replacing_pointer_keeps_new_generation_readable(
+def test_repeated_interrupts_after_replacing_pointer_keep_two_readable_generations(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _publish_weights(tmp_path, b"previous")
     _publish_weights(tmp_path, b"old")
     pointer = tmp_path.resolve() / CURRENT_FILE
     replace = Path.replace
@@ -34,12 +35,58 @@ def test_interrupt_after_replacing_pointer_keeps_new_generation_readable(
         return result
 
     monkeypatch.setattr(Path, "replace", interrupt_after_replace)
-    with pytest.raises(KeyboardInterrupt):
-        _publish_weights(tmp_path, b"new")
+    previous_content = b"old"
+    for content in (b"new-1", b"new-2", b"new-3"):
+        with pytest.raises(KeyboardInterrupt):
+            _publish_weights(tmp_path, content)
 
-    directory, files = read_generation(tmp_path, ("weights.bin",))
-    assert directory.name == current_generations(tmp_path)[0]
-    assert files == {"weights.bin": b"new"}
+        directory, files = read_generation(tmp_path, ("weights.bin",))
+        current, previous = current_generations(tmp_path)
+        assert directory.name == current
+        assert files == {"weights.bin": content}
+        assert {path.name for path in directory.parent.iterdir()} == {current, previous}
+        assert (directory.parent / previous / "weights.bin").read_bytes() == previous_content
+        previous_content = content
+
+
+def test_interrupt_after_staging_rename_rolls_back_before_next_publish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    current = _publish_weights(tmp_path, b"current")
+    rename = Path.rename
+
+    def interrupt_after_rename(staging: Path, destination: Path) -> Path:
+        rename(staging, destination)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", interrupt_after_rename)
+        with pytest.raises(KeyboardInterrupt):
+            _publish_weights(tmp_path, b"unpublished")
+
+    assert current_generations(tmp_path) == [current.name]
+    assert set(current.parent.iterdir()) == {current}
+    new = _publish_weights(tmp_path, b"new")
+    assert set(current.parent.iterdir()) == {new, current}
+
+
+def test_publish_prunes_crash_leftovers_before_renaming(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    previous = _publish_weights(tmp_path, b"previous")
+    current = _publish_weights(tmp_path, b"current")
+    with staging_directory(tmp_path) as staging:
+        orphan = staging.rename(current.parent / ("a" * 32))
+    rename = Path.rename
+
+    def check_cleanup_before_rename(staging: Path, destination: Path) -> Path:
+        assert set(destination.parent.iterdir()) == {current, previous}
+        assert not orphan.exists()
+        return rename(staging, destination)
+
+    monkeypatch.setattr(Path, "rename", check_cleanup_before_rename)
+    new = _publish_weights(tmp_path, b"new")
+    assert set(current.parent.iterdir()) == {new, current}
 
 
 def test_failed_pointer_replace_keeps_old_pointer_and_generations(

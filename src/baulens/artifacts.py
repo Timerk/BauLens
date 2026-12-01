@@ -13,9 +13,10 @@ A writer prepares all files in a staging directory inside ``model/``, then
 ``generations/<id>`` and replaces ``current.json`` with ``os.replace`` semantics
 (``Path.replace``). Readers use a single generation per attempt and verify requested files
 against its manifest. A crash before the pointer switch leaves the
-previous generation current. A crash after it leaves a complete new one. Old generations are
-pruned after the switch; by default the newest two stay so that a reader holding the previous
-pointer can finish. A reader whose snapshot was pruned retries with the new pointer.
+previous generation current. A crash after it leaves a complete new one. The writer prunes
+unreferenced generations before and after the switch. By default the newest two stay so that
+a reader holding the previous pointer can finish. A reader whose snapshot was pruned retries
+with the new pointer.
 """
 
 import json
@@ -171,28 +172,36 @@ def publish_generation(
     checksums = {name: sha256(_read_regular_file(staging / name)).hexdigest() for name in files}
     write_json_atomic(staging / MANIFEST_FILE, checksums)
     with generation_lock(model_dir):
-        previous = current_generations(model_dir)
-        if expected_current is not None and previous[:1] != [expected_current]:
-            raise ArtifactError("the current generation changed during export; rerun export")
-        return _publish_locked(staging, model_dir, keep, previous)
+        return _publish_locked(staging, model_dir, keep, expected_current)
 
 
-def _publish_locked(staging: Path, model_dir: Path, keep: int, previous: list[str]) -> Path:
+def _publish_locked(
+    staging: Path, model_dir: Path, keep: int, expected_current: str | None
+) -> Path:
+    previous = current_generations(model_dir)
     generation = uuid4().hex
     destination = generation_directory(model_dir, generation)
     generations = destination.parent
     generations.mkdir(exist_ok=True)
-    staging.rename(destination)
+    _prune_generations(generations, previous)
+    if expected_current is not None and previous[:1] != [expected_current]:
+        raise ArtifactError("the current generation changed during export; rerun export")
+
     retained = [generation, *previous[: keep - 1]]
     try:
+        staging.rename(destination)
         write_json_atomic(model_dir / CURRENT_FILE, {"generations": retained})
+        _prune_generations(generations, retained)
     except BaseException:
-        # Replacement may have succeeded before the exception. Keep the new directory
-        # if the pointer references it or the pointer cannot be verified.
+        # Either operation may have succeeded before the exception. Only prune against
+        # the pointer on disk, which may already reference the new directory.
         with suppress(ArtifactError, OSError):
-            if generation not in current_generations(model_dir) and not _is_link(destination):
-                shutil.rmtree(destination, ignore_errors=True)
+            _prune_generations(generations, current_generations(model_dir))
         raise
+    return destination
+
+
+def _prune_generations(generations: Path, retained: Sequence[str]) -> None:
     for old in generations.iterdir():
         if (
             _is_generation_id(old.name)
@@ -201,7 +210,6 @@ def _publish_locked(staging: Path, model_dir: Path, keep: int, previous: list[st
             and old.is_dir()
         ):
             shutil.rmtree(old, ignore_errors=True)
-    return destination
 
 
 def read_generation(
