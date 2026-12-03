@@ -456,10 +456,11 @@ def report_compare(
     ] = None,
     limit: Annotated[int | None, typer.Option(min=1, help="Use only the first N cases.")] = None,
     record_replays: Annotated[
-        bool, typer.Option("--replays/--no-replays", help="Rewrite data/report_replays/.")
+        bool,
+        typer.Option("--replays/--no-replays", help="Record replies in the config's replay dir."),
     ] = True,
     update_docs: Annotated[
-        bool, typer.Option("--docs/--no-docs", help="Rewrite the table and figure in docs/.")
+        bool, typer.Option("--docs/--no-docs", help="Update the live-run table and figure.")
     ] = True,
     source: Annotated[
         CompareSource,

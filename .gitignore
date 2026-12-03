@@ -16,6 +16,8 @@ htmlcov/
 !/data/report_replays/qwen2.5_3b.jsonl
 !/data/report_replays/llama3.2_3b.jsonl
 !/data/report_replays/gemma3_4b.jsonl
+!/data/report_replays/gpu-rx6800/
+!/data/report_replays/gpu-rx6800/*.jsonl
 !/data/retrieval/
 !/data/retrieval/*.yaml
 !/data/retrieval_replays/

@@ -151,18 +151,18 @@ class OllamaClient:
     def unload(self) -> None:
         self._post("/api/generate", {"model": self._model, "keep_alive": 0})
 
-    def loaded_size_bytes(self) -> int | None:
-        """Memory Ollama reports for this model in ``/api/ps`` (weights, KV cache, buffers)."""
+    def loaded_memory_bytes(self) -> tuple[int | None, int | None]:
+        """Return total and GPU memory for this model (weights, KV cache and buffers)."""
         try:
             response = self._http.get("/api/ps")
             response.raise_for_status()
             models = response.json().get("models", [])
         except (httpx.HTTPError, ValueError, AttributeError):
-            return None
+            return None, None
         for entry in models:
             if isinstance(entry, dict) and entry.get("name") == self._model:
-                return _int_or_none(entry.get("size"))
-        return None
+                return _int_or_none(entry.get("size")), _int_or_none(entry.get("size_vram"))
+        return None, None
 
     def version(self) -> str | None:
         try:

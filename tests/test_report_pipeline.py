@@ -104,13 +104,15 @@ def test_malformed_ollama_metadata_falls_back_to_the_template() -> None:
 def test_ollama_client_wraps_transport_errors_and_reads_ps() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/ps":
-            return httpx.Response(200, json={"models": [{"name": "m", "size": 2_000_000_000}]})
+            return httpx.Response(
+                200, json={"models": [{"name": "m", "size": 2_000_000_000, "size_vram": 123}]}
+            )
         if request.url.path == "/api/version":
             return httpx.Response(200, json={"version": "0.40.18"})
         raise httpx.ConnectError("refused", request=request)
 
     client = OllamaClient("http://ollama", "m", transport=httpx.MockTransport(handler))
-    assert client.loaded_size_bytes() == 2_000_000_000
+    assert client.loaded_memory_bytes() == (2_000_000_000, 123)
     assert client.version() == "0.40.18"
     with pytest.raises(LLMError, match="refused"):
         client.unload()
@@ -205,8 +207,14 @@ def _smoke_config(tmp_path: Path, doc: Path | None = None) -> ReportConfig:
 def test_compare_runs_both_modes_and_writes_outputs(tmp_path: Path) -> None:
     cases = load_cases(CASES_PATH)[:3]
     doc = tmp_path / "report.md"
-    doc.write_text("\n".join(["# Results", "", DOC_BEGIN, "old", DOC_END, ""]), encoding="utf-8")
-    config = _smoke_config(tmp_path, doc)
+    laptop = "\n".join([DOC_BEGIN, "| laptop CPU | 28 |", DOC_END])
+    doc.write_text(
+        "\n".join(
+            ["# Results", laptop, "<!-- compare:gpu:begin -->", "old", "<!-- compare:gpu:end -->"]
+        ),
+        encoding="utf-8",
+    )
+    config = _smoke_config(tmp_path, doc).model_copy(update={"results_section": "gpu"})
     run = run_comparison(
         config, cases, models=["fake:1b"], client_factory=lambda _: _scripted_reply(cases)
     )
@@ -226,6 +234,7 @@ def test_compare_runs_both_modes_and_writes_outputs(tmp_path: Path) -> None:
     assert len(records) == 8  # 3 cases x 2 modes + one correction per mode
     assert (tmp_path / "figures" / "model_comparison.png").stat().st_size > 10_000
     text = doc.read_text(encoding="utf-8")
+    assert laptop in text
     assert "old" not in text and "| fake:1b / narrative | 3 |" in text
     assert reusable(run_dir, "fake:1b", "narrative", cases, config, "fake")[0] == narrative
 
@@ -338,10 +347,14 @@ def test_live_ollama_report_is_valid() -> None:
 def test_compare_from_replay_uses_the_recorded_replies(tmp_path: Path) -> None:
     """`report compare --source replay` must find replays recorded by a live comparison."""
     cases = load_cases(CASES_PATH)[:2]
-    config = _smoke_config(tmp_path).model_copy(update={"compare_modes": ["narrative"]})
+    doc = tmp_path / "report.md"
+    config = _smoke_config(tmp_path, doc).model_copy(update={"compare_modes": ["narrative"]})
+    published = f"{DOC_BEGIN}\n| Reference timings |\n{DOC_END}\n"
+    doc.write_text(published, encoding="utf-8")
     run_comparison(
         config, cases, models=["fake:1b"], client_factory=lambda _: _scripted_reply(cases)
     )
+    live = doc.read_bytes()
     replayed = run_comparison(
         config.model_copy(update={"artifacts_dir": tmp_path / "replayed"}),
         cases,
@@ -352,6 +365,7 @@ def test_compare_from_replay_uses_the_recorded_replies(tmp_path: Path) -> None:
     )
     row = replayed.metrics[0]
     assert row.replay_misses == 0 and row.faithful_final == 1.0
+    assert doc.read_bytes() == live
 
 
 @pytest.mark.smoke

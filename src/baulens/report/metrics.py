@@ -44,6 +44,7 @@ class ModelMetrics(BaseModel):
     tokens_per_s: float | None
     load_time_s: float | None = None
     loaded_size_bytes: int | None = None
+    loaded_vram_bytes: int | None = None
     load: LoadSummary | None = None
 
     @property
@@ -64,6 +65,7 @@ def compute_metrics(
     load: LoadSummary | None = None,
     load_time_s: float | None = None,
     loaded_size_bytes: int | None = None,
+    loaded_vram_bytes: int | None = None,
 ) -> ModelMetrics:
     """Aggregate per-case results. Only ``baseline=True`` credits template reports.
 
@@ -141,6 +143,7 @@ def compute_metrics(
         else None,
         load_time_s=load_time_s,
         loaded_size_bytes=loaded_size_bytes,
+        loaded_vram_bytes=loaded_vram_bytes,
         load=load,
     )
 
@@ -179,9 +182,10 @@ def metrics_table(rows: Sequence[ModelMetrics]) -> str:
         )
     resources = [
         "| Model / mode | Latency per case, median / p95 (s) | Calls per case | Output tokens "
-        "per call | Tokens/s | Load time (s) | Ollama model size (GiB) | Peak runner RSS (GiB) "
+        "per call | Tokens/s | Load time (s) | Ollama model size (GiB) | Peak model VRAM (GiB) "
+        "| Peak runner RSS (GiB) "
         "| System CPU mean / max |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for row in rows:
         load = row.load
@@ -196,7 +200,8 @@ def metrics_table(rows: Sequence[ModelMetrics]) -> str:
             f"| {row.label} | {_number(row.latency_median_s, digits)} / "
             f"{_number(row.latency_p95_s, digits)} | {row.calls_per_case:.2f} | "
             f"{_number(row.output_tokens_mean, 0)} | {_number(row.tokens_per_s, 1)} | "
-            f"{_number(row.load_time_s, 1)} | {_gib(row.loaded_size_bytes)} | {rss} | {cpu} |"
+            f"{_number(row.load_time_s, 1)} | {_gib(row.loaded_size_bytes)} | "
+            f"{_gib(row.loaded_vram_bytes)} | {rss} | {cpu} |"
         )
     return "\n".join(quality) + "\n\n" + "\n".join(resources) + "\n"
 
@@ -247,8 +252,9 @@ def save_figure(rows: Sequence[ModelMetrics], path: Path, *, subtitle: str) -> P
             label=row.label,
             zorder=2,
         )
-        for x, value in zip(offsets, values, strict=True):
-            left.text(x, value + 1.5, f"{value:.0f}", ha="center", fontsize=6.5, color=_TEXT)
+        if len(llm_rows) <= 6:
+            for x, value in zip(offsets, values, strict=True):
+                left.text(x, value + 1.5, f"{value:.0f}", ha="center", fontsize=6.5, color=_TEXT)
     left.axhline(100, color=_BASELINE, linewidth=1, linestyle="--", zorder=1, label=TEMPLATE_ROW)
     left.set_xticks(positions, [label for label, _ in metrics], fontsize=9, color=_TEXT)
     left.set_ylim(0, 112)
@@ -273,7 +279,7 @@ def save_figure(rows: Sequence[ModelMetrics], path: Path, *, subtitle: str) -> P
     right.set_xlim(0, max(p95, default=1) * 1.6)
     right.invert_yaxis()
     right.set_xlabel("seconds per case, median / p95 (all calls)", fontsize=9, color=_MUTED)
-    right.set_title("Latency per case (CPU)", fontsize=11, color=_TEXT, loc="left")
+    right.set_title("Latency per case", fontsize=11, color=_TEXT, loc="left")
 
     for axis in (left, right):
         axis.grid(axis="y" if axis is left else "x", color=_GRID, linewidth=0.8, zorder=0)

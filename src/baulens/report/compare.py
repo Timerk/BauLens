@@ -202,6 +202,7 @@ def run_mode(
     recorder = RecordingClient(active)
     results: list[ReportResult] = []
     sizes: list[int] = []
+    vram_sizes: list[int] = []
     consecutive_errors = 0
     out_path = results_path(run_dir, model, mode)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -216,8 +217,12 @@ def run_mode(
                 progress(f"{model}/{mode}: {consecutive_errors} consecutive errors, skipping")
                 active = _UnavailableClient(model, "skipped after repeated service errors")
                 recorder = RecordingClient(active)
-            if isinstance(client, OllamaClient) and (size := client.loaded_size_bytes()):
-                sizes.append(size)
+            if isinstance(client, OllamaClient):
+                size, vram = client.loaded_memory_bytes()
+                if size is not None:
+                    sizes.append(size)
+                if vram is not None:
+                    vram_sizes.append(vram)
             first = result.initial_faithfulness
             progress(
                 f"{model}/{mode} {index}/{len(cases)} {case.case_id}: {result.status} "
@@ -231,6 +236,7 @@ def run_mode(
         load=monitor.summary(),
         load_time_s=load_time_s,
         loaded_size_bytes=max(sizes) if sizes else None,
+        loaded_vram_bytes=max(vram_sizes) if vram_sizes else None,
     )
     clean = not any(result.status in {"error", "replay_miss"} for result in results)
     metrics_path(run_dir, model, mode).write_text(
@@ -304,6 +310,7 @@ def reusable(
         load=saved_metrics.load if saved_metrics else None,
         load_time_s=saved_metrics.load_time_s if saved_metrics else None,
         loaded_size_bytes=saved_metrics.loaded_size_bytes if saved_metrics else None,
+        loaded_vram_bytes=saved_metrics.loaded_vram_bytes if saved_metrics else None,
     )
     previous.write_text(metrics.model_dump_json(indent=2), encoding="utf-8")
     return metrics, "reused"
@@ -321,15 +328,17 @@ def run_template(
     return compute_metrics(TEMPLATE_ROW, results, baseline=True)
 
 
-def update_results_doc(path: Path, block: str) -> bool:
+def update_results_doc(path: Path, block: str, *, section: str | None = None) -> bool:
     """Replace the generated block between the markers; return False if they are missing."""
     if not path.exists():
         return False
     text = path.read_text(encoding="utf-8")
-    pattern = re.compile(re.escape(DOC_BEGIN) + r".*?" + re.escape(DOC_END), re.DOTALL)
+    begin = DOC_BEGIN if section is None else f"<!-- compare:{section}:begin -->"
+    end = DOC_END if section is None else f"<!-- compare:{section}:end -->"
+    pattern = re.compile(re.escape(begin) + r".*?" + re.escape(end), re.DOTALL)
     if not pattern.search(text):
         return False
-    replacement = f"{DOC_BEGIN}\n{block.strip()}\n{DOC_END}"
+    replacement = f"{begin}\n{block.strip()}\n{end}"
     path.write_text(pattern.sub(lambda _: replacement, text), encoding="utf-8", newline="\n")
     return True
 
@@ -468,14 +477,17 @@ def run_comparison(
             + labelled_summary(labelled_rows)
         )
     (run_dir / "summary.md").write_text(block, encoding="utf-8")
+    if source == "replay":
+        return run
+    doc = project_path(config.results_doc) if config.results_doc is not None else None
+    if doc is not None and not update_results_doc(doc, block, section=config.results_section):
+        progress(f"markers not found in {config.results_doc}; table only in {run_dir}")
+        return run
     if config.figures_dir is not None:
         subtitle = (
-            f"{len(cases)} synthetic cases · checker detections, not proofs · temperature "
-            f"{config.temperature}, seed {config.seed} · CPU only"
+            f"{len(cases)} synthetic cases · checker v{CHECKER_VERSION} · temperature "
+            f"{config.temperature}, seed {config.seed}"
             + (", measured under shared load" if cpu_before >= SHARED_LOAD_PERCENT else "")
         )
         save_figure(rows, project_path(config.figures_dir) / FIGURE_NAME, subtitle=subtitle)
-    doc = project_path(config.results_doc) if config.results_doc is not None else None
-    if doc is not None and not update_results_doc(doc, block):
-        progress(f"markers not found in {config.results_doc}; table only in {run_dir}")
     return run

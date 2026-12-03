@@ -201,6 +201,7 @@ class ReportConfig(PipelineConfig):
     labelled_path: Path | None = Path("data/report_cases/labelled_sentences.yaml")
     replay_dir: Path = Path("data/report_replays")
     results_doc: Path | None = Path("docs/results/report.md")
+    results_section: str | None = Field(default=None, pattern=r"^[a-z0-9-]+$")
     figures_dir: Path | None = Path("docs/figures/report")
 
 
