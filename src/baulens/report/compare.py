@@ -311,7 +311,7 @@ def run_mode(
     recorder = RecordingClient(active, mode=mode)
     results: list[ReportResult] = []
     sizes: list[int] = []
-    vram_sizes: list[int] = []
+    reported_vram_sizes: list[int] = []
     consecutive_errors = 0
     out_path = results_path(run_dir, model, mode)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -331,7 +331,7 @@ def run_mode(
                 if size is not None:
                     sizes.append(size)
                 if vram is not None:
-                    vram_sizes.append(vram)
+                    reported_vram_sizes.append(vram)
             first = result.initial_faithfulness
             progress(
                 f"{model}/{mode} {index}/{len(cases)} {case.case_id}: {result.status} "
@@ -345,7 +345,7 @@ def run_mode(
         load=monitor.summary(),
         load_time_s=load_time_s,
         loaded_size_bytes=max(sizes) if sizes else None,
-        loaded_vram_bytes=max(vram_sizes) if vram_sizes else None,
+        loaded_vram_bytes=max(reported_vram_sizes) if reported_vram_sizes else None,
     )
     clean = not any(result.status in {"error", "replay_miss"} for result in results)
     metrics_path(run_dir, model, mode).write_text(

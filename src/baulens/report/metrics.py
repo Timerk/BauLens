@@ -44,7 +44,7 @@ class ModelMetrics(BaseModel):
     tokens_per_s: float | None
     load_time_s: float | None = None
     loaded_size_bytes: int | None = None
-    loaded_vram_bytes: int | None = None
+    loaded_vram_bytes: int | None = None  # Maximum Ollama-reported allocation after a case.
     load: LoadSummary | None = None
 
     @property
@@ -192,7 +192,7 @@ def quality_table(rows: Sequence[ModelMetrics], *, with_latency: bool = False) -
 
 def metrics_table(rows: Sequence[ModelMetrics], *, with_vram: bool = True) -> str:
     """Two Markdown tables: quality and resources."""
-    vram_header = "| Peak model VRAM (GiB) " if with_vram else ""
+    vram_header = "| Ollama-reported model VRAM (GiB) " if with_vram else ""
     vram_divider = "---: | " if with_vram else ""
     resources = [
         "| Model / mode | Latency per case, median / p95 (s) | Calls per case | Output tokens "
