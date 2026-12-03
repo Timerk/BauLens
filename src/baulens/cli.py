@@ -460,9 +460,13 @@ def report_compare(
         typer.Option("--replays/--no-replays", help="Record replies in the config's replay dir."),
     ] = True,
     update_docs: Annotated[
-        bool,
-        typer.Option("--docs/--no-docs", help="Publish a complete comparison's table and figure."),
-    ] = True,
+        bool | None,
+        typer.Option(
+            "--docs/--no-docs",
+            help="Publish the table and figure. Live --no-replays skips default publication "
+            "and conflicts with explicit --docs.",
+        ),
+    ] = None,
     source: Annotated[
         CompareSource,
         typer.Option(help="live: query Ollama; replay: re-score the recorded replies offline."),
@@ -477,11 +481,16 @@ def report_compare(
     ] = None,
 ) -> None:
     """Compare the configured local models on all evaluation cases."""
+    if source is CompareSource.LIVE and not record_replays and update_docs is not False:
+        if update_docs is True:
+            raise typer.BadParameter("--docs requires --replays for a live comparison.")
+        typer.echo("Skipping live publication because --no-replays was selected.")
+        update_docs = False
     config = load_config(config_path, ReportConfig)
     partial = limit is not None or (modes is not None and set(modes) != set(config.compare_modes))
     if modes:
         config = config.model_copy(update={"compare_modes": [mode.value for mode in modes]})
-    if not update_docs:
+    if update_docs is False:
         config = config.model_copy(update={"results_doc": None, "figures_dir": None})
     host = str(Settings().ollama_host)
     cases = load_cases(project_path(config.cases_path))[:limit]

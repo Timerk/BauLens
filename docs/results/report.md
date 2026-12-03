@@ -436,3 +436,5 @@ The offline summary records its replay timestamps in `info` and the original run
 `recording_info`. The published page uses the original run date.
 Use `--no-docs` for a re-score that writes only run artifacts. Partial comparisons of a
 published run keep updated replay copies with their run artifacts.
+On a live run, `--no-replays` skips the default publication and conflicts with an explicit
+`--docs` flag.

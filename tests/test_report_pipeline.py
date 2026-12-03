@@ -620,3 +620,44 @@ def test_second_replay_write_failure_preserves_entire_publication(
     )
     assert doc.read_bytes() == before[doc]
     assert figure.read_bytes() == before[figure]
+
+
+@pytest.mark.smoke
+def test_cli_live_no_replays_conflicts_with_explicit_docs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cases = load_cases(CASES_PATH)[:1]
+    doc = tmp_path / "report.md"
+    original = f"{DOC_BEGIN}\noriginal\n{DOC_END}\n"
+    doc.write_text(original, encoding="utf-8")
+    config = _smoke_config(tmp_path, doc).model_copy(update={"compare_modes": ["narrative"]})
+    requests: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.path)
+        if request.url.path == "/api/version":
+            return httpx.Response(200, json={"version": "test"})
+        if request.url.path == "/api/chat":
+            return httpx.Response(200, json=_chat_reply(narrative_reply()))
+        return httpx.Response(200, json={})
+
+    transport = httpx.MockTransport(handle)
+    monkeypatch.setattr(cli, "load_config", lambda *_: config)
+    monkeypatch.setattr(cli, "load_cases", lambda _: cases)
+    monkeypatch.setattr(
+        cli,
+        "OllamaClient",
+        lambda host, model, **kwargs: OllamaClient(host, model, transport=transport, **kwargs),
+    )
+    explicit = runner.invoke(app, ["report", "compare", "--no-replays", "--docs"])
+    assert explicit.exit_code == 2, explicit.output
+    assert "--docs requires --replays for a live comparison" in explicit.output
+    assert not requests
+
+    default = runner.invoke(app, ["report", "compare", "--no-replays"])
+    assert default.exit_code == 0, default.output
+    assert "Skipping live publication because --no-replays was selected." in default.output
+    assert "/api/chat" in requests
+    assert doc.read_text(encoding="utf-8") == original
+    assert not config.replay_dir.exists()
+    assert config.figures_dir is not None and not config.figures_dir.exists()
