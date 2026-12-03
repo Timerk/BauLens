@@ -33,6 +33,41 @@ REPLAY_DIR = Path(__file__).parents[1] / "data" / "report_replays"
 runner = CliRunner()
 
 
+def test_laptop_recording_uses_published_hardware_and_precision() -> None:
+    recording = compare.RecordedComparison.model_validate_json(
+        (REPLAY_DIR / "comparison.json").read_bytes()
+    )
+    page = (REPLAY_DIR.parents[1] / "docs" / "results" / "report.md").read_text(encoding="utf-8")
+    laptop = page.split(DOC_BEGIN, 1)[1].split(DOC_END, 1)[0].strip()
+    header = laptop.splitlines()[0]
+    info = recording.info
+    assert f"on {info.finished_at}:" in header
+    assert (
+        f"Ollama {info.ollama_version}, {info.machine}, {info.logical_cpus} logical CPUs, "
+        f"{info.memory_gib:g} GiB RAM, system CPU load {info.cpu_before_percent:g} %"
+    ) in header
+    assert (info.memory_gib, info.logical_cpus) == (15, 16)
+    for row in recording.metrics:
+        # The published table supplies rounded allocations, without per-mode hardware samples.
+        assert row.load is None and row.loaded_size_bytes is None and row.loaded_vram_bytes is None
+        if row.mode == "free":
+            assert row.backfilled is None
+            continue
+        assert row.backfilled is not None
+        assert row.backfilled.source == "published table"
+        line = [line for line in laptop.splitlines() if line.startswith(f"| {row.label} |")][-1]
+        columns = [cell.strip() for cell in line.strip("|").split("|")]
+        if row.mode is None:
+            median, p95 = (float(value) for value in columns[1].split("/"))
+            assert row.latency_median_s is None and row.latency_p95_s is None
+            assert (row.backfilled.latency_median_s, row.backfilled.latency_p95_s) == (median, p95)
+        else:
+            assert row.load_time_s is None
+            assert row.backfilled.load_time_s == float(columns[5])
+            assert row.backfilled.model_size_gib == float(columns[6])
+            assert row.backfilled.runner_rss_gib == float(columns[7])
+
+
 def _chat_reply(content: str) -> dict[str, object]:
     return {
         "model": "qwen2.5:3b",

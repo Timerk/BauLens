@@ -7,6 +7,7 @@ the checker found no violation in it, not when it is proven correct.
 import statistics
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict
@@ -15,6 +16,21 @@ from baulens.report.monitor import LoadSummary
 from baulens.report.schemas import VIOLATION_KINDS, Mode, ReportResult, ViolationKind
 
 TEMPLATE_ROW = "template (no LLM)"
+
+
+class PublishedTableMetrics(BaseModel):
+    """Historical measurements available only at their published precision."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source: Literal["published table"] = "published table"
+    load_time_s: float | None = None
+    model_size_gib: float | None = None
+    runner_rss_gib: float | None = None
+    cpu_mean_percent: float | None = None
+    cpu_max_percent: float | None = None
+    latency_median_s: float | None = None
+    latency_p95_s: float | None = None
 
 
 class ModelMetrics(BaseModel):
@@ -46,6 +62,7 @@ class ModelMetrics(BaseModel):
     loaded_size_bytes: int | None = None
     loaded_vram_bytes: int | None = None  # Maximum Ollama-reported allocation after a case.
     load: LoadSummary | None = None
+    backfilled: PublishedTableMetrics | None = None
 
     @property
     def label(self) -> str:
@@ -202,20 +219,35 @@ def metrics_table(rows: Sequence[ModelMetrics], *, with_vram: bool = True) -> st
         f"| --- | ---: | ---: | ---: | ---: | ---: | ---: | {vram_divider}---: | ---: |",
     ]
     for row in rows:
-        load = row.load
+        backfilled = row.backfilled
+        load: LoadSummary | PublishedTableMetrics | None = row.load
+        if backfilled is not None and (
+            backfilled.cpu_mean_percent is not None or backfilled.cpu_max_percent is not None
+        ):
+            load = backfilled
         cpu = (
             f"{_number(load.cpu_mean_percent, 0, ' %')} / {_number(load.cpu_max_percent, 0, ' %')}"
             if load is not None
             else "-"
         )
-        rss = _gib(load.ollama_rss_peak_bytes) if load is not None else "-"
+        rss = _gib(row.load.ollama_rss_peak_bytes) if row.load is not None else "-"
+        size = _gib(row.loaded_size_bytes)
+        load_time = row.load_time_s
+        median = row.latency_median_s
+        p95 = row.latency_p95_s
+        if backfilled is not None:
+            rss = _number(backfilled.runner_rss_gib, 2)
+            size = _number(backfilled.model_size_gib, 2)
+            load_time = backfilled.load_time_s
+            if row.mode is None:
+                median, p95 = backfilled.latency_median_s, backfilled.latency_p95_s
         vram = f"{_gib(row.loaded_vram_bytes)} | " if with_vram else ""
         digits = 3 if row.model == TEMPLATE_ROW else 1
         resources.append(
-            f"| {row.label} | {_number(row.latency_median_s, digits)} / "
-            f"{_number(row.latency_p95_s, digits)} | {row.calls_per_case:.2f} | "
+            f"| {row.label} | {_number(median, digits)} / "
+            f"{_number(p95, digits)} | {row.calls_per_case:.2f} | "
             f"{_number(row.output_tokens_mean, 0)} | {_number(row.tokens_per_s, 1)} | "
-            f"{_number(row.load_time_s, 1)} | {_gib(row.loaded_size_bytes)} | "
+            f"{_number(load_time, 1)} | {size} | "
             f"{vram}{rss} | {cpu} |"
         )
     return quality_table(rows) + "\n" + "\n".join(resources) + "\n"

@@ -142,6 +142,7 @@ class RecordedComparison(BaseModel):
                 "loaded_size_bytes": recorded.loaded_size_bytes,
                 "loaded_vram_bytes": recorded.loaded_vram_bytes,
                 "load": recorded.load,
+                "backfilled": recorded.backfilled,
             }
             if row.mode is None:
                 resources.update(

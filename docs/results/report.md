@@ -430,6 +430,7 @@ and `artifacts/report/runs/<dir>/` for the laptop config. Each model and mode ge
 `--resume` checks the model, mode, source, prompt, checker version, options and input digests
 before reusing results. Offline replay regenerates the page sections and figure from the
 recorded replies and `comparison.json` in the replay directory. The laptop manifest recovers
-the missing resource and template timings from the published table at its displayed precision.
+the missing resource and template measurements in a separate `backfilled` field, using the
+units and precision shown in the published table.
 Use `--no-docs` for a re-score that writes only run artifacts. Partial comparisons of a
 published run keep updated replay copies with their run artifacts.
