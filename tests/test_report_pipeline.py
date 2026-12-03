@@ -10,6 +10,7 @@ import pytest
 from report_helpers import NARRATIVE, both_case, crack_case, narrative_reply, template_reply
 from typer.testing import CliRunner
 
+import baulens.cli as cli
 from baulens.cli import app
 from baulens.config import ReportConfig, load_config
 from baulens.report.cases import SCENARIOS, generate_cases, load_cases
@@ -196,6 +197,7 @@ def _smoke_config(tmp_path: Path, doc: Path | None = None) -> ReportConfig:
     return load_config(Path("configs/smoke/report.yaml"), ReportConfig).model_copy(
         update={
             "artifacts_dir": tmp_path / "artifacts",
+            "models": ["fake:1b"],
             "replay_dir": tmp_path / "replays",
             "results_doc": doc,
             "figures_dir": tmp_path / "figures",
@@ -415,3 +417,73 @@ def test_recording_one_mode_keeps_the_other_modes_replies(tmp_path: Path) -> Non
         prompt_for(config, "free").prompt_version,
         prompt_for(config, "narrative").prompt_version,
     } <= versions
+
+
+@pytest.mark.smoke
+def test_cli_limited_live_run_keeps_other_recordings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cases = load_cases(CASES_PATH)[:2]
+    doc = tmp_path / "report.md"
+    doc.write_text(f"{DOC_BEGIN}\noriginal\n{DOC_END}\n", encoding="utf-8")
+    config = _smoke_config(tmp_path, doc)
+    run_comparison(config, cases, client_factory=lambda _: _scripted_reply(cases))
+    path = replay_path(config.replay_dir, "fake:1b")
+    original = path.read_bytes()
+    published = doc.read_bytes()
+    assert config.figures_dir is not None
+    figure = config.figures_dir / "model_comparison.png"
+    original_figure = figure.read_bytes()
+
+    class Client(FakeClient):
+        def __init__(self, _host: str, model: str, **_kwargs: object) -> None:
+            super().__init__(lambda _: template_reply(cases[0]), model=model)
+
+        def version(self) -> str:
+            return "test"
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(cli, "OllamaClient", Client)
+    monkeypatch.setattr(cli, "load_config", lambda *_: config)
+    monkeypatch.setattr(cli, "load_cases", lambda _: cases)
+    result = runner.invoke(app, ["report", "compare", "--limit", "1"])
+
+    assert result.exit_code == 0, result.output
+    assert "partial selection" in result.output
+    updated = path.read_bytes()
+    assert updated != original
+    other = cases[1].case_id
+    assert [line for line in updated.splitlines() if json.loads(line)["case_id"] == other] == [
+        line for line in original.splitlines() if json.loads(line)["case_id"] == other
+    ]
+    assert doc.read_bytes() == published
+    assert figure.read_bytes() == original_figure
+
+
+@pytest.mark.smoke
+def test_model_load_failure_keeps_publication_and_replays(tmp_path: Path) -> None:
+    cases = load_cases(CASES_PATH)[:1]
+    doc = tmp_path / "report.md"
+    doc.write_text(f"{DOC_BEGIN}\noriginal\n{DOC_END}\n", encoding="utf-8")
+    config = _smoke_config(tmp_path, doc)
+    run_comparison(config, cases, client_factory=lambda _: _scripted_reply(cases))
+    assert config.figures_dir is not None
+    paths = [
+        doc,
+        config.figures_dir / "model_comparison.png",
+        replay_path(config.replay_dir, "fake:1b"),
+    ]
+    before = [path.read_bytes() for path in paths]
+    progress: list[str] = []
+    transport = httpx.MockTransport(lambda _: httpx.Response(500, text="load failed"))
+    run = run_comparison(
+        config,
+        cases,
+        client_factory=lambda model: OllamaClient("http://ollama", model, transport=transport),
+        progress=progress.append,
+    )
+    assert any(row.errors for row in run.metrics)
+    assert any("Published outputs left unchanged (failed run)" in line for line in progress)
+    assert [path.read_bytes() for path in paths] == before

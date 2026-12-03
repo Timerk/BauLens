@@ -50,9 +50,8 @@ from baulens.report.prompting import ChatMessage
 from baulens.report.replay import (
     RecordingClient,
     ReplayRecord,
-    load_records,
+    merge_records,
     replay_path,
-    write_records,
 )
 from baulens.report.schemas import LLMResponse, Mode, ReportResult, Source
 from baulens.schemas import InspectionInput
@@ -376,6 +375,7 @@ def run_comparison(
     cases: Sequence[InspectionInput],
     *,
     models: Sequence[str] | None = None,
+    partial: bool = False,
     client_factory: Callable[[str], LLMClient],
     ollama_version: str | None = None,
     record_replays: bool = True,
@@ -391,11 +391,13 @@ def run_comparison(
     cpu_before = float(psutil.cpu_percent(interval=2))
     rows: list[ModelMetrics] = []
     reused: list[str] = []
+    pending_records: dict[str, list[ReplayRecord]] = {}
+    failed = False
+    partial = partial or set(models or config.models) != set(config.models)
     for model in models or config.models:
         client: LLMClient | None = None
         load_time_s: float | None = None
         records: list[ReplayRecord] = []
-        all_clean = True
         for mode in config.compare_modes:
             if resume_dir is not None:
                 previous, reason = reusable(run_dir, model, mode, cases, config, source)
@@ -403,7 +405,6 @@ def run_comparison(
                     progress(f"{model}/{mode}: reusing results from {run_dir}")
                     rows.append(previous)
                     reused.append(f"{model} / {mode}")
-                    all_clean = False  # keep the existing replay file for this model
                     continue
                 progress(f"{model}/{mode}: not reusable ({reason}), running")
             if client is None:
@@ -428,25 +429,21 @@ def run_comparison(
             )
             rows.append(metrics)
             records += mode_records
-            all_clean = all_clean and clean
+            failed = failed or not clean
         if isinstance(client, OllamaClient):
             try:
                 client.unload()
             except LLMError as error:
                 progress(f"{model}: unload failed: {error}")
+                failed = True
             client.close()
-        if record_replays and records and all_clean:
-            path = replay_path(project_path(config.replay_dir), model)
-            # Keep recorded replies of prompts (modes) not re-run in this invocation.
-            recorded = {record.prompt_version for record in records}
-            kept = [
-                record
-                for record in (load_records(path) if path.exists() else [])
-                if record.prompt_version not in recorded
-            ]
-            write_records(path, kept + records)
-        elif record_replays and records:
-            progress(f"{model}: errors, misses or partial reuse, replay file left unchanged")
+        if records:
+            pending_records[model] = records
+    if record_replays and not failed:
+        replay_dir = project_path(config.replay_dir)
+        for model, records in pending_records.items():
+            path = replay_path(replay_dir, model)
+            merge_records(path, records, previous=path)
     rows.append(run_template(cases, config, run_dir=run_dir))
     info = RunInfo(
         started_at=started.isoformat(timespec="seconds"),
@@ -477,6 +474,10 @@ def run_comparison(
             + labelled_summary(labelled_rows)
         )
     (run_dir / "summary.md").write_text(block, encoding="utf-8")
+    if failed or partial:
+        reason = "failed run" if failed else "partial selection"
+        progress(f"Published outputs left unchanged ({reason}). Run artifacts: {run_dir}")
+        return run
     if source == "replay":
         return run
     doc = project_path(config.results_doc) if config.results_doc is not None else None

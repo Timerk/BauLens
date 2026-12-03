@@ -16,8 +16,10 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from filelock import FileLock
 from pydantic import BaseModel, ConfigDict
 
+from baulens.artifacts import atomic_file
 from baulens.report.clients import GenerationOptions, LLMClient
 from baulens.report.prompting import ChatMessage
 from baulens.report.schemas import LLMResponse, Source
@@ -70,11 +72,35 @@ def load_records(path: Path) -> list[ReplayRecord]:
 
 
 def write_records(path: Path, records: Sequence[ReplayRecord]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     ordered = sorted(records, key=lambda record: (record.case_id, record.call))
-    with path.open("w", encoding="utf-8", newline="\n") as handle:
-        for record in ordered:
-            handle.write(record.model_dump_json() + "\n")
+    with atomic_file(path) as staged:
+        staged.write_text(
+            "".join(record.model_dump_json() + "\n" for record in ordered),
+            encoding="utf-8",
+            newline="\n",
+        )
+
+
+def merge_records(path: Path, records: Sequence[ReplayRecord], *, previous: Path) -> None:
+    """Replace whole retry chains for selected cases and preserve other JSONL lines."""
+    # Prompt versions are namespaced by generation mode.
+    selected = {(record.model, record.prompt_version, record.case_id) for record in records}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(path.with_suffix(".lock")):
+        lines = previous.read_bytes().splitlines(keepends=True) if previous.exists() else []
+        kept = []
+        for line in lines:
+            if line.strip():
+                record = ReplayRecord.model_validate_json(line)
+                if (record.model, record.prompt_version, record.case_id) in selected:
+                    continue
+            kept.append(line)
+        with atomic_file(path) as staged, staged.open("wb") as handle:
+            handle.writelines(kept)
+            if kept and not kept[-1].endswith(b"\n"):
+                handle.write(b"\n")
+            for record in records:
+                handle.write(record.model_dump_json().encode("utf-8") + b"\n")
 
 
 class ReplayClient:

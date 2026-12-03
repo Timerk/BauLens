@@ -477,6 +477,7 @@ def report_compare(
 ) -> None:
     """Compare the configured local models on all evaluation cases."""
     config = load_config(config_path, ReportConfig)
+    partial = limit is not None or (modes is not None and set(modes) != set(config.compare_modes))
     if modes:
         config = config.model_copy(update={"compare_modes": [mode.value for mode in modes]})
     if not update_docs:
@@ -506,6 +507,7 @@ def report_compare(
         config,
         cases,
         models=models,
+        partial=partial,
         client_factory=live if source is CompareSource.LIVE else replayed,
         ollama_version=version,
         record_replays=record_replays and source is CompareSource.LIVE,
