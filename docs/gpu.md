@@ -107,3 +107,33 @@ EfficientNet-B0's first process aborted in native HIP code after completing and 
 Its stack trace went through `c10_hip.dll` and `torch_hip.dll` during a device-to-host scalar
 read. The log gives no specific HIP error code. Rerunning the same command restored epoch 3
 and completed training, evaluation and export. ResNet18 completed without a restart.
+
+## Report comparison with Ollama
+
+Install Ollama for Windows and run `uv sync --locked` in the checkout. Pull the
+five model tags in [the GPU report config](../configs/report_gpu.yaml). On this RX 6800,
+Ollama 0.40.18 discovered the discrete GPU through Vulkan. Its bundled ROCm runtime
+returned `hipGetDeviceCount` error 100. Ollama documents Vulkan as a fallback for
+[RX 6800-class cards on Windows](https://docs.ollama.com/windows).
+
+Load each tag one at a time with the same context length as the comparison. For example:
+
+```powershell
+$model = 'qwen2.5:3b'
+$request = @{ model = $model; options = @{ num_ctx = 4096 } } | ConvertTo-Json
+Invoke-RestMethod http://localhost:11434/api/generate -Method Post -ContentType application/json -Body $request
+ollama ps
+ollama stop $model
+```
+
+Check the processor split and the 4,096-token context in `ollama ps`. Check
+`%LOCALAPPDATA%\Ollama\server.log` for the device and the number of layers offloaded.
+Record any CPU share at that context length. Unload the final probe model before timing.
+
+```powershell
+uv run --locked baulens report compare --config configs/report_gpu.yaml
+```
+
+The config writes raw results under `artifacts/report-gpu-rx6800/runs/` and
+recorded replies under `data/report_replays/gpu-rx6800/`. See the
+[report comparison](results/report.md#reference-run-on-the-radeon-rx-6800).
