@@ -12,12 +12,12 @@ from pydantic import BaseModel, ConfigDict
 class LoadSummary(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    samples: int
+    samples: int | None
     cpu_mean_percent: float | None
     cpu_max_percent: float | None
     ollama_rss_peak_bytes: int | None
     logical_cpus: int | None
-    total_memory_bytes: int
+    total_memory_bytes: int | None
 
 
 _RUNNER_NAMES = ("ollama", "llama-server", "llama_server")

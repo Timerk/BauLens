@@ -353,10 +353,28 @@ def test_compare_from_replay_uses_the_recorded_replies(tmp_path: Path) -> None:
     config = _smoke_config(tmp_path, doc).model_copy(update={"compare_modes": ["narrative"]})
     published = f"{DOC_BEGIN}\n| Reference timings |\n{DOC_END}\n"
     doc.write_text(published, encoding="utf-8")
-    run_comparison(
-        config, cases, models=["fake:1b"], client_factory=lambda _: _scripted_reply(cases)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/chat":
+            return httpx.Response(200, json=_chat_reply(narrative_reply()))
+        if request.url.path == "/api/ps":
+            return httpx.Response(
+                200, json={"models": [{"name": "fake:1b", "size": 20, "size_vram": 10}]}
+            )
+        return httpx.Response(200, json={})
+
+    transport = httpx.MockTransport(handle)
+    live_run = run_comparison(
+        config,
+        cases,
+        client_factory=lambda model: OllamaClient("http://ollama", model, transport=transport),
     )
     live = doc.read_bytes()
+    assert config.figures_dir is not None
+    figure = config.figures_dir / "model_comparison.png"
+    live_figure = figure.read_bytes()
+    doc.write_text(published, encoding="utf-8")
+    figure.unlink()
     replayed = run_comparison(
         config.model_copy(update={"artifacts_dir": tmp_path / "replayed"}),
         cases,
@@ -367,7 +385,11 @@ def test_compare_from_replay_uses_the_recorded_replies(tmp_path: Path) -> None:
     )
     row = replayed.metrics[0]
     assert row.replay_misses == 0 and row.faithful_final == 1.0
+    assert row.load_time_s is not None and row.loaded_vram_bytes == 10
+    assert replayed.info == live_run.info
+    assert replayed.metrics == live_run.metrics
     assert doc.read_bytes() == live
+    assert figure.read_bytes() == live_figure
 
 
 @pytest.mark.smoke
@@ -452,7 +474,9 @@ def test_cli_limited_live_run_keeps_other_recordings(
 
     assert result.exit_code == 0, result.output
     assert "partial selection" in result.output
-    updated = path.read_bytes()
+    assert path.read_bytes() == original
+    run_dir = Path(result.stdout.strip().splitlines()[-1].removeprefix("results: "))
+    updated = replay_path(run_dir / "replays", "fake:1b").read_bytes()
     assert updated != original
     other = cases[1].case_id
     assert [line for line in updated.splitlines() if json.loads(line)["case_id"] == other] == [

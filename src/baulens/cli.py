@@ -460,7 +460,8 @@ def report_compare(
         typer.Option("--replays/--no-replays", help="Record replies in the config's replay dir."),
     ] = True,
     update_docs: Annotated[
-        bool, typer.Option("--docs/--no-docs", help="Update the live-run table and figure.")
+        bool,
+        typer.Option("--docs/--no-docs", help="Publish a complete comparison's table and figure."),
     ] = True,
     source: Annotated[
         CompareSource,

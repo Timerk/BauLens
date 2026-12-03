@@ -12,7 +12,7 @@ corrective retries.
 
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence, Set
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict
 from baulens.artifacts import atomic_file
 from baulens.report.clients import GenerationOptions, LLMClient
 from baulens.report.prompting import ChatMessage
-from baulens.report.schemas import LLMResponse, Source
+from baulens.report.schemas import LLMResponse, Mode, Source
 
 
 class ReplayMissError(LookupError):
@@ -39,6 +39,7 @@ class ReplayRecord(BaseModel):
     prompt_version: str
     call: int
     response: LLMResponse
+    mode: Mode | None = None
 
 
 def request_key(
@@ -81,10 +82,18 @@ def write_records(path: Path, records: Sequence[ReplayRecord]) -> None:
         )
 
 
-def merge_records(path: Path, records: Sequence[ReplayRecord], *, previous: Path) -> None:
+def merge_records(
+    path: Path,
+    records: Sequence[ReplayRecord],
+    *,
+    previous: Path,
+    prompt_modes: Mapping[str, Set[Mode]],
+) -> None:
     """Replace whole retry chains for selected cases and preserve other JSONL lines."""
-    # Prompt versions are namespaced by generation mode.
-    selected = {(record.model, record.prompt_version, record.case_id) for record in records}
+    selected = {
+        (record.model, record.mode, record.prompt_version, record.case_id) for record in records
+    }
+    keys = {record.key for record in records}
     path.parent.mkdir(parents=True, exist_ok=True)
     with FileLock(path.with_suffix(".lock")):
         lines = previous.read_bytes().splitlines(keepends=True) if previous.exists() else []
@@ -92,7 +101,12 @@ def merge_records(path: Path, records: Sequence[ReplayRecord], *, previous: Path
         for line in lines:
             if line.strip():
                 record = ReplayRecord.model_validate_json(line)
-                if (record.model, record.prompt_version, record.case_id) in selected:
+                modes = prompt_modes.get(record.prompt_version, frozenset())
+                mode = record.mode or (next(iter(modes)) if len(modes) == 1 else None)
+                if (
+                    record.key in keys
+                    or (record.model, mode, record.prompt_version, record.case_id) in selected
+                ):
                     continue
             kept.append(line)
         with atomic_file(path) as staged, staged.open("wb") as handle:
@@ -155,8 +169,9 @@ class ReplayClient:
 class RecordingClient:
     """Wraps a client and keeps every reply so it can be written as a replay file."""
 
-    def __init__(self, inner: LLMClient) -> None:
+    def __init__(self, inner: LLMClient, *, mode: Mode | None = None) -> None:
         self._inner = inner
+        self._mode = mode
         self.records: list[ReplayRecord] = []
         self._case: tuple[str, str, str] | None = None
         self._calls = 0
@@ -201,6 +216,7 @@ class RecordingClient:
                 prompt_version=prompt_version,
                 call=self._calls,
                 response=response,
+                mode=self._mode,
             )
         )
         self._calls += 1
