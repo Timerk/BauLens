@@ -7,6 +7,7 @@ the checker found no violation in it, not when it is proven correct.
 import statistics
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict
@@ -15,6 +16,21 @@ from baulens.report.monitor import LoadSummary
 from baulens.report.schemas import VIOLATION_KINDS, Mode, ReportResult, ViolationKind
 
 TEMPLATE_ROW = "template (no LLM)"
+
+
+class PublishedTableMetrics(BaseModel):
+    """Historical measurements available only at their published precision."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source: Literal["published table"] = "published table"
+    load_time_s: float | None = None
+    model_size_gib: float | None = None
+    runner_rss_gib: float | None = None
+    cpu_mean_percent: float | None = None
+    cpu_max_percent: float | None = None
+    latency_median_s: float | None = None
+    latency_p95_s: float | None = None
 
 
 class ModelMetrics(BaseModel):
@@ -44,7 +60,9 @@ class ModelMetrics(BaseModel):
     tokens_per_s: float | None
     load_time_s: float | None = None
     loaded_size_bytes: int | None = None
+    loaded_vram_bytes: int | None = None  # Maximum Ollama-reported allocation after a case.
     load: LoadSummary | None = None
+    backfilled: PublishedTableMetrics | None = None
 
     @property
     def label(self) -> str:
@@ -64,6 +82,7 @@ def compute_metrics(
     load: LoadSummary | None = None,
     load_time_s: float | None = None,
     loaded_size_bytes: int | None = None,
+    loaded_vram_bytes: int | None = None,
 ) -> ModelMetrics:
     """Aggregate per-case results. Only ``baseline=True`` credits template reports.
 
@@ -141,6 +160,7 @@ def compute_metrics(
         else None,
         load_time_s=load_time_s,
         loaded_size_bytes=loaded_size_bytes,
+        loaded_vram_bytes=loaded_vram_bytes,
         load=load,
     )
 
@@ -157,8 +177,8 @@ def _gib(value: int | None) -> str:
     return "-" if value is None else f"{value / 2**30:.2f}"
 
 
-def metrics_table(rows: Sequence[ModelMetrics]) -> str:
-    """Two Markdown tables: quality and resources."""
+def quality_table(rows: Sequence[ModelMetrics], *, with_latency: bool = False) -> str:
+    """Format checker metrics, including latency in the historical free-text table."""
     quality = [
         "| Model / mode | Cases | Schema-valid (1st try / final) | No detected violation, "
         "first draft | Accepted after retry | Rejected / invalid / error / replay miss "
@@ -166,6 +186,9 @@ def metrics_table(rows: Sequence[ModelMetrics]) -> str:
         "| Completeness (drafts / accepted) |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
+    if with_latency:
+        quality[0] += " Latency median / p95 (s) |"
+        quality[1] += " ---: |"
     for row in rows:
         v = row.violations_per_report
         quality.append(
@@ -177,28 +200,57 @@ def metrics_table(rows: Sequence[ModelMetrics]) -> str:
             f"{_number(row.completeness_mean, 2)} / "
             f"{_number(row.completeness_accepted_mean, 2)} |"
         )
+        if with_latency:
+            median = _number(row.latency_median_s)
+            p95 = _number(row.latency_p95_s)
+            quality[-1] += f" {median} / {p95} |"
+    return "\n".join(quality) + "\n"
+
+
+def metrics_table(rows: Sequence[ModelMetrics], *, with_vram: bool = True) -> str:
+    """Two Markdown tables: quality and resources."""
+    vram_header = "| Ollama-reported model VRAM (GiB) " if with_vram else ""
+    vram_divider = "---: | " if with_vram else ""
     resources = [
         "| Model / mode | Latency per case, median / p95 (s) | Calls per case | Output tokens "
-        "per call | Tokens/s | Load time (s) | Ollama model size (GiB) | Peak runner RSS (GiB) "
+        f"per call | Tokens/s | Load time (s) | Ollama model size (GiB) {vram_header}"
+        "| Peak runner RSS (GiB) "
         "| System CPU mean / max |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        f"| --- | ---: | ---: | ---: | ---: | ---: | ---: | {vram_divider}---: | ---: |",
     ]
     for row in rows:
-        load = row.load
+        backfilled = row.backfilled
+        load: LoadSummary | PublishedTableMetrics | None = row.load
+        if backfilled is not None and (
+            backfilled.cpu_mean_percent is not None or backfilled.cpu_max_percent is not None
+        ):
+            load = backfilled
         cpu = (
             f"{_number(load.cpu_mean_percent, 0, ' %')} / {_number(load.cpu_max_percent, 0, ' %')}"
             if load is not None
             else "-"
         )
-        rss = _gib(load.ollama_rss_peak_bytes) if load is not None else "-"
+        rss = _gib(row.load.ollama_rss_peak_bytes) if row.load is not None else "-"
+        size = _gib(row.loaded_size_bytes)
+        load_time = row.load_time_s
+        median = row.latency_median_s
+        p95 = row.latency_p95_s
+        if backfilled is not None:
+            rss = _number(backfilled.runner_rss_gib, 2)
+            size = _number(backfilled.model_size_gib, 2)
+            load_time = backfilled.load_time_s
+            if row.mode is None:
+                median, p95 = backfilled.latency_median_s, backfilled.latency_p95_s
+        vram = f"{_gib(row.loaded_vram_bytes)} | " if with_vram else ""
         digits = 3 if row.model == TEMPLATE_ROW else 1
         resources.append(
-            f"| {row.label} | {_number(row.latency_median_s, digits)} / "
-            f"{_number(row.latency_p95_s, digits)} | {row.calls_per_case:.2f} | "
+            f"| {row.label} | {_number(median, digits)} / "
+            f"{_number(p95, digits)} | {row.calls_per_case:.2f} | "
             f"{_number(row.output_tokens_mean, 0)} | {_number(row.tokens_per_s, 1)} | "
-            f"{_number(row.load_time_s, 1)} | {_gib(row.loaded_size_bytes)} | {rss} | {cpu} |"
+            f"{_number(load_time, 1)} | {size} | "
+            f"{vram}{rss} | {cpu} |"
         )
-    return "\n".join(quality) + "\n\n" + "\n".join(resources) + "\n"
+    return quality_table(rows) + "\n" + "\n".join(resources) + "\n"
 
 
 # Reference categorical palette (dataviz skill), fixed order per model; neutral baseline.
@@ -209,7 +261,9 @@ _MUTED = "#666666"
 _GRID = "#e6e6e6"
 
 
-def save_figure(rows: Sequence[ModelMetrics], path: Path, *, subtitle: str) -> Path:
+def save_figure(
+    rows: Sequence[ModelMetrics], path: Path, *, subtitle: str, cpu_only: bool = False
+) -> Path:
     """Rates per model and mode (left) and latency (right); two panels, no dual axis.
 
     Colour identifies the model; the free-text mode is hatched, the narrative mode solid.
@@ -247,8 +301,9 @@ def save_figure(rows: Sequence[ModelMetrics], path: Path, *, subtitle: str) -> P
             label=row.label,
             zorder=2,
         )
-        for x, value in zip(offsets, values, strict=True):
-            left.text(x, value + 1.5, f"{value:.0f}", ha="center", fontsize=6.5, color=_TEXT)
+        if len(llm_rows) <= 6:
+            for x, value in zip(offsets, values, strict=True):
+                left.text(x, value + 1.5, f"{value:.0f}", ha="center", fontsize=6.5, color=_TEXT)
     left.axhline(100, color=_BASELINE, linewidth=1, linestyle="--", zorder=1, label=TEMPLATE_ROW)
     left.set_xticks(positions, [label for label, _ in metrics], fontsize=9, color=_TEXT)
     left.set_ylim(0, 112)
@@ -273,7 +328,8 @@ def save_figure(rows: Sequence[ModelMetrics], path: Path, *, subtitle: str) -> P
     right.set_xlim(0, max(p95, default=1) * 1.6)
     right.invert_yaxis()
     right.set_xlabel("seconds per case, median / p95 (all calls)", fontsize=9, color=_MUTED)
-    right.set_title("Latency per case (CPU)", fontsize=11, color=_TEXT, loc="left")
+    title = "Latency per case (CPU)" if cpu_only else "Latency per case"
+    right.set_title(title, fontsize=11, color=_TEXT, loc="left")
 
     for axis in (left, right):
         axis.grid(axis="y" if axis is left else "x", color=_GRID, linewidth=0.8, zorder=0)

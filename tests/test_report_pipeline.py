@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -10,6 +11,8 @@ import pytest
 from report_helpers import NARRATIVE, both_case, crack_case, narrative_reply, template_reply
 from typer.testing import CliRunner
 
+import baulens.cli as cli
+import baulens.report.compare as compare
 from baulens.cli import app
 from baulens.config import ReportConfig, load_config
 from baulens.report.cases import SCENARIOS, generate_cases, load_cases
@@ -29,6 +32,41 @@ CONFIG = load_config(Path("configs/report.yaml"), ReportConfig).model_copy(
 CASES_PATH = Path(__file__).parents[1] / "data" / "report_cases" / "cases.jsonl"
 REPLAY_DIR = Path(__file__).parents[1] / "data" / "report_replays"
 runner = CliRunner()
+
+
+def test_laptop_recording_uses_published_hardware_and_precision() -> None:
+    recording = compare.RecordedComparison.model_validate_json(
+        (REPLAY_DIR / "comparison.json").read_bytes()
+    )
+    page = (REPLAY_DIR.parents[1] / "docs" / "results" / "report.md").read_text(encoding="utf-8")
+    laptop = page.split(DOC_BEGIN, 1)[1].split(DOC_END, 1)[0].strip()
+    header = laptop.splitlines()[0]
+    info = recording.info
+    assert f"on {info.finished_at}:" in header
+    assert (
+        f"Ollama {info.ollama_version}, {info.machine}, {info.logical_cpus} logical CPUs, "
+        f"{info.memory_gib:g} GiB RAM, system CPU load {info.cpu_before_percent:g} %"
+    ) in header
+    assert (info.memory_gib, info.logical_cpus) == (15, 16)
+    for row in recording.metrics:
+        # The published table supplies rounded allocations, without per-mode hardware samples.
+        assert row.load is None and row.loaded_size_bytes is None and row.loaded_vram_bytes is None
+        if row.mode == "free":
+            assert row.backfilled is None
+            continue
+        assert row.backfilled is not None
+        assert row.backfilled.source == "published table"
+        line = [line for line in laptop.splitlines() if line.startswith(f"| {row.label} |")][-1]
+        columns = [cell.strip() for cell in line.strip("|").split("|")]
+        if row.mode is None:
+            median, p95 = (float(value) for value in columns[1].split("/"))
+            assert row.latency_median_s is None and row.latency_p95_s is None
+            assert (row.backfilled.latency_median_s, row.backfilled.latency_p95_s) == (median, p95)
+        else:
+            assert row.load_time_s is None
+            assert row.backfilled.load_time_s == float(columns[5])
+            assert row.backfilled.model_size_gib == float(columns[6])
+            assert row.backfilled.runner_rss_gib == float(columns[7])
 
 
 def _chat_reply(content: str) -> dict[str, object]:
@@ -104,13 +142,15 @@ def test_malformed_ollama_metadata_falls_back_to_the_template() -> None:
 def test_ollama_client_wraps_transport_errors_and_reads_ps() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/ps":
-            return httpx.Response(200, json={"models": [{"name": "m", "size": 2_000_000_000}]})
+            return httpx.Response(
+                200, json={"models": [{"name": "m", "size": 2_000_000_000, "size_vram": 123}]}
+            )
         if request.url.path == "/api/version":
             return httpx.Response(200, json={"version": "0.40.18"})
         raise httpx.ConnectError("refused", request=request)
 
     client = OllamaClient("http://ollama", "m", transport=httpx.MockTransport(handler))
-    assert client.loaded_size_bytes() == 2_000_000_000
+    assert client.loaded_memory_bytes() == (2_000_000_000, 123)
     assert client.version() == "0.40.18"
     with pytest.raises(LLMError, match="refused"):
         client.unload()
@@ -194,6 +234,7 @@ def _smoke_config(tmp_path: Path, doc: Path | None = None) -> ReportConfig:
     return load_config(Path("configs/smoke/report.yaml"), ReportConfig).model_copy(
         update={
             "artifacts_dir": tmp_path / "artifacts",
+            "models": ["fake:1b"],
             "replay_dir": tmp_path / "replays",
             "results_doc": doc,
             "figures_dir": tmp_path / "figures",
@@ -205,8 +246,14 @@ def _smoke_config(tmp_path: Path, doc: Path | None = None) -> ReportConfig:
 def test_compare_runs_both_modes_and_writes_outputs(tmp_path: Path) -> None:
     cases = load_cases(CASES_PATH)[:3]
     doc = tmp_path / "report.md"
-    doc.write_text("\n".join(["# Results", "", DOC_BEGIN, "old", DOC_END, ""]), encoding="utf-8")
-    config = _smoke_config(tmp_path, doc)
+    laptop = "\n".join([DOC_BEGIN, "| laptop CPU | 28 |", DOC_END])
+    doc.write_text(
+        "\n".join(
+            ["# Results", laptop, "<!-- compare:gpu:begin -->", "old", "<!-- compare:gpu:end -->"]
+        ),
+        encoding="utf-8",
+    )
+    config = _smoke_config(tmp_path, doc).model_copy(update={"results_section": "gpu"})
     run = run_comparison(
         config, cases, models=["fake:1b"], client_factory=lambda _: _scripted_reply(cases)
     )
@@ -226,6 +273,7 @@ def test_compare_runs_both_modes_and_writes_outputs(tmp_path: Path) -> None:
     assert len(records) == 8  # 3 cases x 2 modes + one correction per mode
     assert (tmp_path / "figures" / "model_comparison.png").stat().st_size > 10_000
     text = doc.read_text(encoding="utf-8")
+    assert laptop in text
     assert "old" not in text and "| fake:1b / narrative | 3 |" in text
     assert reusable(run_dir, "fake:1b", "narrative", cases, config, "fake")[0] == narrative
 
@@ -338,10 +386,32 @@ def test_live_ollama_report_is_valid() -> None:
 def test_compare_from_replay_uses_the_recorded_replies(tmp_path: Path) -> None:
     """`report compare --source replay` must find replays recorded by a live comparison."""
     cases = load_cases(CASES_PATH)[:2]
-    config = _smoke_config(tmp_path).model_copy(update={"compare_modes": ["narrative"]})
-    run_comparison(
-        config, cases, models=["fake:1b"], client_factory=lambda _: _scripted_reply(cases)
+    doc = tmp_path / "report.md"
+    config = _smoke_config(tmp_path, doc).model_copy(update={"compare_modes": ["narrative"]})
+    published = f"{DOC_BEGIN}\n| Reference timings |\n{DOC_END}\n"
+    doc.write_text(published, encoding="utf-8")
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/chat":
+            return httpx.Response(200, json=_chat_reply(narrative_reply()))
+        if request.url.path == "/api/ps":
+            return httpx.Response(
+                200, json={"models": [{"name": "fake:1b", "size": 20, "size_vram": 10}]}
+            )
+        return httpx.Response(200, json={})
+
+    transport = httpx.MockTransport(handle)
+    live_run = run_comparison(
+        config,
+        cases,
+        client_factory=lambda model: OllamaClient("http://ollama", model, transport=transport),
     )
+    live = doc.read_bytes()
+    assert config.figures_dir is not None
+    figure = config.figures_dir / "model_comparison.png"
+    live_figure = figure.read_bytes()
+    doc.write_text(published, encoding="utf-8")
+    figure.unlink()
     replayed = run_comparison(
         config.model_copy(update={"artifacts_dir": tmp_path / "replayed"}),
         cases,
@@ -352,6 +422,17 @@ def test_compare_from_replay_uses_the_recorded_replies(tmp_path: Path) -> None:
     )
     row = replayed.metrics[0]
     assert row.replay_misses == 0 and row.faithful_final == 1.0
+    assert row.load_time_s is not None and row.loaded_vram_bytes == 10
+    assert replayed.info.source == "replay"
+    assert replayed.info.started_at >= live_run.info.finished_at
+    assert replayed.recording_info == live_run.info
+    summary = json.loads((Path(replayed.run_dir) / "summary.json").read_bytes())
+    assert summary["info"]["source"] == "replay"
+    assert summary["info"]["started_at"] == replayed.info.started_at
+    assert summary["recording_info"]["finished_at"] == live_run.info.finished_at
+    assert replayed.metrics == live_run.metrics
+    assert doc.read_bytes() == live
+    assert figure.read_bytes() == live_figure
 
 
 @pytest.mark.smoke
@@ -401,3 +482,188 @@ def test_recording_one_mode_keeps_the_other_modes_replies(tmp_path: Path) -> Non
         prompt_for(config, "free").prompt_version,
         prompt_for(config, "narrative").prompt_version,
     } <= versions
+
+
+@pytest.mark.smoke
+def test_cli_limited_live_run_keeps_other_recordings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cases = load_cases(CASES_PATH)[:2]
+    doc = tmp_path / "report.md"
+    doc.write_text(f"{DOC_BEGIN}\noriginal\n{DOC_END}\n", encoding="utf-8")
+    config = _smoke_config(tmp_path, doc)
+    run_comparison(config, cases, client_factory=lambda _: _scripted_reply(cases))
+    path = replay_path(config.replay_dir, "fake:1b")
+    original = path.read_bytes()
+    published = doc.read_bytes()
+    assert config.figures_dir is not None
+    figure = config.figures_dir / "model_comparison.png"
+    original_figure = figure.read_bytes()
+
+    class Client(FakeClient):
+        def __init__(self, _host: str, model: str, **_kwargs: object) -> None:
+            super().__init__(lambda _: template_reply(cases[0]), model=model)
+
+        def version(self) -> str:
+            return "test"
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(cli, "OllamaClient", Client)
+    monkeypatch.setattr(cli, "load_config", lambda *_: config)
+    monkeypatch.setattr(cli, "load_cases", lambda _: cases)
+    result = runner.invoke(app, ["report", "compare", "--limit", "1"])
+
+    assert result.exit_code == 0, result.output
+    assert "partial selection" in result.output
+    assert path.read_bytes() == original
+    run_dir = Path(result.stdout.strip().splitlines()[-1].removeprefix("results: "))
+    updated = replay_path(run_dir / "replays", "fake:1b").read_bytes()
+    assert updated != original
+    other = cases[1].case_id
+    assert [line for line in updated.splitlines() if json.loads(line)["case_id"] == other] == [
+        line for line in original.splitlines() if json.loads(line)["case_id"] == other
+    ]
+    assert doc.read_bytes() == published
+    assert figure.read_bytes() == original_figure
+
+
+@pytest.mark.smoke
+def test_model_load_failure_keeps_publication_and_replays(tmp_path: Path) -> None:
+    cases = load_cases(CASES_PATH)[:1]
+    doc = tmp_path / "report.md"
+    doc.write_text(f"{DOC_BEGIN}\noriginal\n{DOC_END}\n", encoding="utf-8")
+    config = _smoke_config(tmp_path, doc)
+    run_comparison(config, cases, client_factory=lambda _: _scripted_reply(cases))
+    assert config.figures_dir is not None
+    paths = [
+        doc,
+        config.figures_dir / "model_comparison.png",
+        replay_path(config.replay_dir, "fake:1b"),
+    ]
+    before = [path.read_bytes() for path in paths]
+    progress: list[str] = []
+    transport = httpx.MockTransport(lambda _: httpx.Response(500, text="load failed"))
+    run = run_comparison(
+        config,
+        cases,
+        client_factory=lambda model: OllamaClient("http://ollama", model, transport=transport),
+        progress=progress.append,
+    )
+    assert any(row.errors for row in run.metrics)
+    assert any("Published outputs left unchanged (failed run)" in line for line in progress)
+    assert [path.read_bytes() for path in paths] == before
+
+
+@pytest.mark.smoke
+@pytest.mark.parametrize("phase", ["staging", "replacement"])
+def test_second_replay_write_failure_preserves_entire_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    cases = load_cases(CASES_PATH)[:1]
+    doc = tmp_path / "report.md"
+    placeholder = f"{DOC_BEGIN}\noriginal\n{DOC_END}\n"
+    doc.write_text(placeholder, encoding="utf-8")
+    config = _smoke_config(tmp_path, doc).model_copy(
+        update={"models": ["first:1b", "second:1b"], "compare_modes": ["narrative"]}
+    )
+    live = run_comparison(
+        config, cases, client_factory=lambda model: FakeClient([narrative_reply()], model=model)
+    )
+    assert config.figures_dir is not None
+    figure = config.figures_dir / "model_comparison.png"
+    paths = [replay_path(config.replay_dir, model) for model in config.models] + [
+        config.replay_dir / "comparison.json",
+        doc,
+        figure,
+        *Path(live.run_dir).iterdir(),
+    ]
+    before = {path: path.read_bytes() for path in paths}
+    first, second = paths[:2]
+    real_replace = Path.replace
+    real_merge = compare.merge_records
+
+    def replace(incoming: Path, target: Path) -> Path:
+        if target == second:
+            assert first.read_bytes() != before[first]
+            raise PermissionError("second replay replacement failed")
+        return real_replace(incoming, target)
+
+    def merge(*args: object, **kwargs: object) -> None:
+        if kwargs["previous"] == second:
+            assert first.read_bytes() == before[first]
+            raise PermissionError("second replay staging failed")
+        real_merge(*args, **kwargs)  # type: ignore[arg-type]
+
+    with monkeypatch.context() as patch:
+        if phase == "staging":
+            patch.setattr(compare, "merge_records", merge)
+        else:
+            patch.setattr(Path, "replace", replace)
+        with pytest.raises(PermissionError, match="second replay"):
+            run_comparison(
+                config,
+                cases,
+                client_factory=lambda model: FakeClient(
+                    [narrative_reply(empfehlung="Eine Materialprüfung ist sinnvoll.")], model=model
+                ),
+            )
+    assert {path: path.read_bytes() for path in paths} == before
+    doc.write_text(placeholder, encoding="utf-8")
+    figure.unlink()
+    run_comparison(
+        config,
+        cases,
+        client_factory=lambda model: ReplayClient.from_directory(config.replay_dir, model),
+        source="replay",
+        record_replays=False,
+    )
+    assert doc.read_bytes() == before[doc]
+    assert figure.read_bytes() == before[figure]
+
+
+@pytest.mark.smoke
+def test_cli_live_no_replays_conflicts_with_explicit_docs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cases = load_cases(CASES_PATH)[:1]
+    doc = tmp_path / "report.md"
+    original = f"{DOC_BEGIN}\noriginal\n{DOC_END}\n"
+    doc.write_text(original, encoding="utf-8")
+    config = _smoke_config(tmp_path, doc).model_copy(update={"compare_modes": ["narrative"]})
+    requests: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.path)
+        if request.url.path == "/api/version":
+            return httpx.Response(200, json={"version": "test"})
+        if request.url.path == "/api/chat":
+            return httpx.Response(200, json=_chat_reply(narrative_reply()))
+        return httpx.Response(200, json={})
+
+    transport = httpx.MockTransport(handle)
+    monkeypatch.setattr(cli, "load_config", lambda *_: config)
+    monkeypatch.setattr(cli, "load_cases", lambda _: cases)
+    monkeypatch.setattr(
+        cli,
+        "OllamaClient",
+        lambda host, model, **kwargs: OllamaClient(host, model, transport=transport, **kwargs),
+    )
+    explicit = runner.invoke(
+        app, ["report", "compare", "--no-replays", "--docs"], env={"COLUMNS": "200"}
+    )
+    assert explicit.exit_code == 2, explicit.output
+    # CI may force colour and a narrow box; compare the message without styling or wrapping.
+    unstyled = re.sub(r"\x1b\[[0-9;]*m", "", explicit.output)
+    plain = " ".join(re.sub(r"[\u2500-\u257f]", " ", unstyled).split())
+    assert "--docs requires --replays for a live comparison" in plain
+    assert not requests
+
+    default = runner.invoke(app, ["report", "compare", "--no-replays"])
+    assert default.exit_code == 0, default.output
+    assert "Skipping live publication because --no-replays was selected." in default.output
+    assert "/api/chat" in requests
+    assert doc.read_text(encoding="utf-8") == original
+    assert not config.replay_dir.exists()
+    assert config.figures_dir is not None and not config.figures_dir.exists()

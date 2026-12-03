@@ -1,0 +1,29 @@
+seed: 42
+artifacts_dir: artifacts/report-gpu-rx6800
+models:
+  - qwen2.5:3b
+  - llama3.2:3b
+  - gemma3:4b
+  - gemma3:12b
+  - qwen2.5:14b
+temperature: 0.0
+max_tokens: 1024
+num_ctx: 4096
+narrative_source: template
+generation_mode: narrative
+crack_near_threshold_logit_delta: 1.0
+compare_modes:
+  - free
+  - narrative
+prompt_template: report_v2
+narrative_prompt_template: report_narrative_v1
+default_model: gemma3:4b
+max_schema_retries: 1
+max_correction_retries: 1
+request_timeout_s: 600
+keep_alive: 10m
+cases_path: data/report_cases/cases.jsonl
+replay_dir: data/report_replays/gpu-rx6800
+results_doc: docs/results/report.md
+results_section: gpu-rx6800
+figures_dir: docs/figures/report/gpu-rx6800
