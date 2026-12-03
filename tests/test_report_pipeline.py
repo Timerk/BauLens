@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -649,9 +650,14 @@ def test_cli_live_no_replays_conflicts_with_explicit_docs(
         "OllamaClient",
         lambda host, model, **kwargs: OllamaClient(host, model, transport=transport, **kwargs),
     )
-    explicit = runner.invoke(app, ["report", "compare", "--no-replays", "--docs"])
+    explicit = runner.invoke(
+        app, ["report", "compare", "--no-replays", "--docs"], env={"COLUMNS": "200"}
+    )
     assert explicit.exit_code == 2, explicit.output
-    assert "--docs requires --replays for a live comparison" in explicit.output
+    # CI may force colour and a narrow box; compare the message without styling or wrapping.
+    unstyled = re.sub(r"\x1b\[[0-9;]*m", "", explicit.output)
+    plain = " ".join(re.sub(r"[\u2500-\u257f]", " ", unstyled).split())
+    assert "--docs requires --replays for a live comparison" in plain
     assert not requests
 
     default = runner.invoke(app, ["report", "compare", "--no-replays"])
