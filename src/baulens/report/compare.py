@@ -15,17 +15,18 @@ import platform
 import re
 import time
 from collections.abc import Callable, Sequence
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
-from tempfile import gettempdir
+from shutil import copy2
+from tempfile import TemporaryDirectory, gettempdir
 from typing import Any
 
 import psutil  # type: ignore[import-untyped]  # no stubs in the locked dev group
 from filelock import FileLock
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from baulens.artifacts import atomic_file
 from baulens.config import ReportConfig
 from baulens.paths import project_path
 from baulens.report.clients import GenerationOptions, LLMClient, LLMError, OllamaClient
@@ -51,6 +52,7 @@ from baulens.report.metrics import (
 )
 from baulens.report.monitor import LoadMonitor
 from baulens.report.prompting import ChatMessage
+from baulens.report.publication import commit_publication
 from baulens.report.replay import (
     RecordingClient,
     ReplayRecord,
@@ -172,48 +174,50 @@ def _record_comparison(
     cases: Sequence[InspectionInput],
     records: dict[str, list[ReplayRecord]],
     *,
+    staging: Path,
+    files: dict[Path, Path],
+    prior: RecordedComparison | None,
     complete: bool,
     progress: Progress,
-) -> bool:
+) -> RecordedComparison | None:
     directory = project_path(config.replay_dir)
-    directory.mkdir(parents=True, exist_ok=True)
-    manifest_path = directory / RECORDING_MANIFEST
-    with FileLock(directory / ".comparison.lock"):
-        prior = (
-            RecordedComparison.model_validate_json(manifest_path.read_bytes())
-            if manifest_path.is_file()
-            else None
+    legacy = prior is not None and prior.legacy_laptop
+    prompt_modes: dict[str, set[Mode]] = {}
+    versions = [run.info.prompt_versions]
+    if prior is not None:
+        versions.append(prior.info.prompt_versions)
+    for by_mode in versions:
+        for mode, version in by_mode.items():
+            prompt_modes.setdefault(version, set()).add(mode)
+    destination = directory
+    if prior is not None and not complete:
+        destination = Path(run.run_dir) / "replays"
+        progress(f"Staging updated replay copies for {destination}")
+    staged_replies = {}
+    for model, replies in records.items():
+        staged = replay_path(staging / "replays", model)
+        merge_records(
+            staged, replies, previous=replay_path(directory, model), prompt_modes=prompt_modes
         )
-        legacy = prior is not None and prior.legacy_laptop
-        prompt_modes: dict[str, set[Mode]] = {}
-        versions = [run.info.prompt_versions]
-        if prior is not None:
-            versions.append(prior.info.prompt_versions)
-        for by_mode in versions:
-            for mode, version in by_mode.items():
-                prompt_modes.setdefault(version, set()).add(mode)
-        destination = directory
-        if prior is not None and not complete:
-            destination = Path(run.run_dir) / "replays"
-            progress(f"Updated replay copies written to {destination}")
-        for model, replies in records.items():
-            path = replay_path(directory, model)
-            merge_records(
-                replay_path(destination, model), replies, previous=path, prompt_modes=prompt_modes
-            )
-        if complete:
-            manifest = RecordedComparison(
-                info=run.info,
-                metrics=run.metrics,
-                inputs=_input_digests(cases),
-                reply_digests=_reply_digests(config),
-                legacy_laptop=legacy,
-            )
-            with atomic_file(manifest_path) as staged:
-                staged.write_text(
-                    manifest.model_dump_json(indent=2) + "\n", encoding="utf-8", newline="\n"
-                )
-    return legacy
+        files[replay_path(destination, model)] = staged
+        staged_replies[model] = sha256(staged.read_bytes()).hexdigest()
+    if not complete:
+        return None
+    manifest = RecordedComparison(
+        info=run.info,
+        metrics=run.metrics,
+        inputs=_input_digests(cases),
+        reply_digests=staged_replies,
+        legacy_laptop=legacy,
+    )
+    staged = staging / RECORDING_MANIFEST
+    _write_json(staged, manifest)
+    files[directory / RECORDING_MANIFEST] = staged
+    return manifest
+
+
+def _write_json(path: Path, model: BaseModel) -> None:
+    path.write_text(model.model_dump_json(indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 class _UnavailableClient:
@@ -443,26 +447,25 @@ def run_template(
     return metrics
 
 
-def update_results_doc(path: Path, blocks: dict[str | None, str]) -> bool:
-    """Replace all requested generated blocks, or leave the page alone if one is missing."""
-    # Separate replay directories can publish to the same Markdown file.
+def _destination_lock(path: Path) -> FileLock:
     key = sha256(str(path.resolve()).encode("utf-8")).hexdigest()
-    with FileLock(Path(gettempdir()) / f"baulens-report-{key}.lock"):
-        if not path.exists():
-            return False
-        text = path.read_text(encoding="utf-8")
-        for section, block in blocks.items():
-            begin = DOC_BEGIN if section is None else f"<!-- compare:{section}:begin -->"
-            end = DOC_END if section is None else f"<!-- compare:{section}:end -->"
-            pattern = re.compile(re.escape(begin) + r".*?" + re.escape(end), re.DOTALL)
-            matches = list(pattern.finditer(text))
-            if len(matches) != 1:
-                return False
-            start, stop = matches[0].span()
-            text = f"{text[:start]}{begin}\n{block.strip()}\n{end}{text[stop:]}"
-        with atomic_file(path) as staged:
-            staged.write_text(text, encoding="utf-8", newline="\n")
-    return True
+    return FileLock(Path(gettempdir()) / f"baulens-report-{key}.lock")
+
+
+def _render_results_doc(path: Path, blocks: dict[str | None, str]) -> str | None:
+    if not path.exists():
+        return None
+    text = path.read_text(encoding="utf-8")
+    for section, block in blocks.items():
+        begin = DOC_BEGIN if section is None else f"<!-- compare:{section}:begin -->"
+        end = DOC_END if section is None else f"<!-- compare:{section}:end -->"
+        pattern = re.compile(re.escape(begin) + r".*?" + re.escape(end), re.DOTALL)
+        matches = list(pattern.finditer(text))
+        if len(matches) != 1:
+            return None
+        start, stop = matches[0].span()
+        text = f"{text[:start]}{begin}\n{block.strip()}\n{end}{text[stop:]}"
+    return text
 
 
 def summary_block(run: ComparisonRun, *, with_vram: bool = True) -> str:
@@ -493,14 +496,16 @@ def summary_block(run: ComparisonRun, *, with_vram: bool = True) -> str:
     return "; ".join(notes) + "._\n\n" + metrics_table(run.metrics, with_vram=with_vram)
 
 
-def _publish_comparison(
+def _stage_publication(
     run: ComparisonRun,
     config: ReportConfig,
     *,
     labels: str,
     legacy_laptop: bool,
+    staging: Path,
+    files: dict[Path, Path],
     progress: Progress,
-) -> None:
+) -> bool:
     plotted = run.metrics
     blocks = {config.results_section: summary_block(run) + labels}
     info = run.info
@@ -524,17 +529,20 @@ def _publish_comparison(
         )
     if info.cpu_before_percent >= SHARED_LOAD_PERCENT:
         subtitle += ", measured under shared load"
-    if config.results_doc is not None and not update_results_doc(
-        project_path(config.results_doc), blocks
-    ):
-        progress(f"markers not found in {config.results_doc}; table only in {run.run_dir}")
-        return
+    if config.results_doc is not None:
+        path = project_path(config.results_doc)
+        text = _render_results_doc(path, blocks)
+        if text is None:
+            progress(f"markers not found in {config.results_doc}; table only in {run.run_dir}")
+            return False
+        staged_page = staging / "results.md"
+        staged_page.write_text(text, encoding="utf-8", newline="\n")
+        files[path] = staged_page
     if config.figures_dir is not None:
-        path = project_path(config.figures_dir) / FIGURE_NAME
-        with atomic_file(path) as staged:
-            save_figure(plotted, staged, subtitle=subtitle, cpu_only=legacy_laptop)
-    if config.results_doc is not None or config.figures_dir is not None:
-        progress("Published the complete comparison.")
+        staged_figure = staging / FIGURE_NAME
+        save_figure(plotted, staged_figure, subtitle=subtitle, cpu_only=legacy_laptop)
+        files[project_path(config.figures_dir) / FIGURE_NAME] = staged_figure
+    return True
 
 
 def run_comparison(
@@ -554,122 +562,188 @@ def run_comparison(
     run_dir = resume_dir or (
         project_path(config.artifacts_dir) / "runs" / started.strftime("%Y%m%dT%H%M%SZ")
     )
-    run_dir.mkdir(parents=True, exist_ok=True)
-    cpu_before = float(psutil.cpu_percent(interval=2))
-    rows: list[ModelMetrics] = []
-    reused: list[str] = []
-    pending_records: dict[str, list[ReplayRecord]] = {}
-    failed = False
-    partial = partial or set(models or config.models) != set(config.models)
-    for model in models or config.models:
-        client: LLMClient | None = None
-        load_time_s: float | None = None
-        records: list[ReplayRecord] = []
-        for mode in config.compare_modes:
-            if resume_dir is not None:
-                previous, reason = reusable(run_dir, model, mode, cases, config, source)
-                if previous is not None:
-                    progress(f"{model}/{mode}: reusing results from {run_dir}")
-                    rows.append(previous)
-                    reused.append(f"{model} / {mode}")
-                    continue
-                progress(f"{model}/{mode}: not reusable ({reason}), running")
-            if client is None:
-                client = client_factory(model)
-                if isinstance(client, OllamaClient):
-                    try:
-                        load_time_s = client.load()
-                    except LLMError as error:
-                        progress(f"{model}: could not load the model: {error}")
-                        client.close()
-                        client = _UnavailableClient(model, f"model could not be loaded: {error}")
-            progress(f"running {model}/{mode} on {len(cases)} cases")
-            metrics, mode_records, clean = run_mode(
-                model,
-                mode,
-                cases,
-                client,
+    with TemporaryDirectory(prefix="baulens-comparison-") as directory:
+        staging = Path(directory)
+        staged_run = staging / "run"
+        staged_run.mkdir()
+        cpu_before = float(psutil.cpu_percent(interval=2))
+        rows: list[ModelMetrics] = []
+        reused: list[str] = []
+        pending_records: dict[str, list[ReplayRecord]] = {}
+        failed = False
+        partial = partial or set(models or config.models) != set(config.models)
+        for model in models or config.models:
+            client: LLMClient | None = None
+            load_time_s: float | None = None
+            records: list[ReplayRecord] = []
+            for mode in config.compare_modes:
+                if resume_dir is not None:
+                    for path_for in (results_path, metrics_path, manifest_path):
+                        saved = path_for(run_dir, model, mode)
+                        if saved.is_file():
+                            copy2(saved, staged_run / saved.name)
+                    previous, reason = reusable(staged_run, model, mode, cases, config, source)
+                    if previous is not None:
+                        progress(f"{model}/{mode}: reusing results from {run_dir}")
+                        rows.append(previous)
+                        reused.append(f"{model} / {mode}")
+                        continue
+                    progress(f"{model}/{mode}: not reusable ({reason}), running")
+                if client is None:
+                    client = client_factory(model)
+                    if isinstance(client, OllamaClient):
+                        try:
+                            load_time_s = client.load()
+                        except LLMError as error:
+                            progress(f"{model}: could not load the model: {error}")
+                            client.close()
+                            client = _UnavailableClient(
+                                model, f"model could not be loaded: {error}"
+                            )
+                progress(f"running {model}/{mode} on {len(cases)} cases")
+                metrics, mode_records, clean = run_mode(
+                    model,
+                    mode,
+                    cases,
+                    client,
+                    config,
+                    run_dir=staged_run,
+                    load_time_s=load_time_s,
+                    progress=progress,
+                )
+                rows.append(metrics)
+                records += mode_records
+                failed = failed or not clean
+            if isinstance(client, OllamaClient):
+                try:
+                    client.unload()
+                except LLMError as error:
+                    progress(f"{model}: unload failed: {error}")
+                    failed = True
+                client.close()
+            if records:
+                pending_records[model] = records
+        rows.append(run_template(cases, config, run_dir=staged_run, measure=source != "replay"))
+        info = RunInfo(
+            started_at=started.isoformat(timespec="seconds"),
+            finished_at=datetime.now(UTC).isoformat(timespec="seconds"),
+            prompt_versions={
+                mode: prompt_for(config, mode).prompt_version for mode in config.compare_modes
+            },
+            checker_version=CHECKER_VERSION,
+            cases=len(cases),
+            source=source,
+            ollama_version=ollama_version,
+            machine=(
+                f"{platform.system()} {platform.release()}, {platform.processor() or 'CPU n/a'}"
+            ),
+            logical_cpus=psutil.cpu_count(),
+            memory_gib=psutil.virtual_memory().total / 2**30,
+            cpu_before_percent=cpu_before,
+            reused=reused,
+            options=_options(config),
+        )
+        run = ComparisonRun(info=info, metrics=rows, run_dir=str(run_dir))
+        complete = not partial and not failed and not reused
+        return _finish_comparison(
+            run,
+            config,
+            cases,
+            staging,
+            staged_run,
+            pending_records,
+            record_replays=record_replays and not failed,
+            complete=complete,
+            failed=failed,
+            partial=partial,
+            progress=progress,
+        )
+
+
+def _finish_comparison(
+    run: ComparisonRun,
+    config: ReportConfig,
+    cases: Sequence[InspectionInput],
+    staging: Path,
+    staged_run: Path,
+    records: dict[str, list[ReplayRecord]],
+    *,
+    record_replays: bool,
+    complete: bool,
+    failed: bool,
+    partial: bool,
+    progress: Progress,
+) -> ComparisonRun:
+    directory = project_path(config.replay_dir)
+    recorded_path = directory / RECORDING_MANIFEST
+    files: dict[Path, Path] = {}
+    with ExitStack() as locks:
+        locks.enter_context(_destination_lock(directory))
+        prior = (
+            RecordedComparison.model_validate_json(recorded_path.read_bytes())
+            if recorded_path.is_file()
+            else None
+        )
+        publication = None
+        if run.info.source == "live" and record_replays and records:
+            publication = _record_comparison(
+                run,
                 config,
-                run_dir=run_dir,
-                load_time_s=load_time_s,
+                cases,
+                records,
+                staging=staging,
+                files=files,
+                prior=prior,
+                complete=complete and set(records) == set(config.models),
                 progress=progress,
             )
-            rows.append(metrics)
-            records += mode_records
-            failed = failed or not clean
-        if isinstance(client, OllamaClient):
-            try:
-                client.unload()
-            except LLMError as error:
-                progress(f"{model}: unload failed: {error}")
-                failed = True
-            client.close()
-        if records:
-            pending_records[model] = records
-    rows.append(run_template(cases, config, run_dir=run_dir, measure=source != "replay"))
-    info = RunInfo(
-        started_at=started.isoformat(timespec="seconds"),
-        finished_at=datetime.now(UTC).isoformat(timespec="seconds"),
-        prompt_versions={
-            mode: prompt_for(config, mode).prompt_version for mode in config.compare_modes
-        },
-        checker_version=CHECKER_VERSION,
-        cases=len(cases),
-        source=source,
-        ollama_version=ollama_version,
-        machine=f"{platform.system()} {platform.release()}, {platform.processor() or 'CPU n/a'}",
-        logical_cpus=psutil.cpu_count(),
-        memory_gib=psutil.virtual_memory().total / 2**30,
-        cpu_before_percent=cpu_before,
-        reused=reused,
-        options=_options(config),
-    )
-    run = ComparisonRun(info=info, metrics=rows, run_dir=str(run_dir))
-    complete = not partial and not failed and not reused
-    recorded_path = project_path(config.replay_dir) / RECORDING_MANIFEST
-    legacy_laptop = False
-    publish = False
-    if source == "live" and record_replays and not failed and pending_records:
-        publish = complete and set(pending_records) == set(config.models)
-        legacy_laptop = _record_comparison(
-            run, config, cases, pending_records, complete=publish, progress=progress
-        )
-    elif source == "replay" and complete and recorded_path.is_file():
-        archived = RecordedComparison.model_validate_json(recorded_path.read_bytes())
-        if (restored := archived.restore(run, config, cases)) is not None:
+        elif (
+            run.info.source == "replay"
+            and complete
+            and prior is not None
+            and (restored := prior.restore(run, config, cases)) is not None
+        ):
             run = restored
-            publish = True
-            legacy_laptop = archived.legacy_laptop
-    (run_dir / "summary.json").write_text(run.model_dump_json(indent=2), encoding="utf-8")
-    labelled = project_path(config.labelled_path) if config.labelled_path else None
-    labelled_rows = evaluate_labelled(labelled, cases) if labelled and labelled.exists() else []
-    labels = ""
-    if labelled_rows:
-        labels = (
-            "\nChecker on the hand-labelled sentences of "
-            "[`labelled_sentences.yaml`](../../data/report_cases/labelled_sentences.yaml):\n\n"
-            + labelled_summary(labelled_rows)
+            publication = prior
+        labelled = project_path(config.labelled_path) if config.labelled_path is not None else None
+        labelled_rows = evaluate_labelled(labelled, cases) if labelled and labelled.exists() else []
+        labels = ""
+        if labelled_rows:
+            labels = (
+                "\nChecker on the hand-labelled sentences of "
+                "[`labelled_sentences.yaml`](../../data/report_cases/labelled_sentences.yaml):\n\n"
+                + labelled_summary(labelled_rows)
+            )
+        _write_json(staged_run / "summary.json", run)
+        (staged_run / "summary.md").write_text(
+            summary_block(run) + labels, encoding="utf-8", newline="\n"
         )
-    (run_dir / "summary.md").write_text(summary_block(run) + labels, encoding="utf-8")
+        files.update(
+            (Path(run.run_dir) / path.name, path) for path in staged_run.iterdir() if path.is_file()
+        )
+        published = False
+        if config.results_doc is not None or config.figures_dir is not None:
+            if publication is not None:
+                if config.results_doc is not None:
+                    locks.enter_context(_destination_lock(project_path(config.results_doc)))
+                published = _stage_publication(
+                    run,
+                    config,
+                    labels=labels,
+                    legacy_laptop=publication.legacy_laptop,
+                    staging=staging,
+                    files=files,
+                    progress=progress,
+                )
+            elif not (failed or partial):
+                progress(
+                    "No matching complete recording. Published outputs left unchanged: "
+                    f"{run.run_dir}"
+                )
+        commit_publication(files)
     if failed or partial:
         reason = "failed run" if failed else "partial selection"
-        progress(f"Published outputs left unchanged ({reason}). Run artifacts: {run_dir}")
-        return run
-    if config.results_doc is None and config.figures_dir is None:
-        return run
-    if not publish:
-        progress(f"No matching complete recording. Published outputs left unchanged: {run_dir}")
-        return run
-    with FileLock(recorded_path.with_name(".comparison.lock")):
-        current = RecordedComparison.model_validate_json(recorded_path.read_bytes())
-        if (
-            current.info == run.info
-            and current.metrics == run.metrics
-            and current.reply_digests == _reply_digests(config)
-        ):
-            _publish_comparison(
-                run, config, labels=labels, legacy_laptop=legacy_laptop, progress=progress
-            )
-            return run
-        progress(f"Recording changed during the run. Published outputs left unchanged: {run_dir}")
+        progress(f"Published outputs left unchanged ({reason}). Run artifacts: {run.run_dir}")
+    if published:
+        progress("Published the complete comparison.")
     return run

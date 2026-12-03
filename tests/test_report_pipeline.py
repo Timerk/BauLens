@@ -11,6 +11,7 @@ from report_helpers import NARRATIVE, both_case, crack_case, narrative_reply, te
 from typer.testing import CliRunner
 
 import baulens.cli as cli
+import baulens.report.compare as compare
 from baulens.cli import app
 from baulens.config import ReportConfig, load_config
 from baulens.report.cases import SCENARIOS, generate_cases, load_cases
@@ -511,3 +512,70 @@ def test_model_load_failure_keeps_publication_and_replays(tmp_path: Path) -> Non
     assert any(row.errors for row in run.metrics)
     assert any("Published outputs left unchanged (failed run)" in line for line in progress)
     assert [path.read_bytes() for path in paths] == before
+
+
+@pytest.mark.smoke
+@pytest.mark.parametrize("phase", ["staging", "replacement"])
+def test_second_replay_write_failure_preserves_entire_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    cases = load_cases(CASES_PATH)[:1]
+    doc = tmp_path / "report.md"
+    placeholder = f"{DOC_BEGIN}\noriginal\n{DOC_END}\n"
+    doc.write_text(placeholder, encoding="utf-8")
+    config = _smoke_config(tmp_path, doc).model_copy(
+        update={"models": ["first:1b", "second:1b"], "compare_modes": ["narrative"]}
+    )
+    live = run_comparison(
+        config, cases, client_factory=lambda model: FakeClient([narrative_reply()], model=model)
+    )
+    assert config.figures_dir is not None
+    figure = config.figures_dir / "model_comparison.png"
+    paths = [replay_path(config.replay_dir, model) for model in config.models] + [
+        config.replay_dir / "comparison.json",
+        doc,
+        figure,
+        *Path(live.run_dir).iterdir(),
+    ]
+    before = {path: path.read_bytes() for path in paths}
+    first, second = paths[:2]
+    real_replace = Path.replace
+    real_merge = compare.merge_records
+
+    def replace(incoming: Path, target: Path) -> Path:
+        if target == second:
+            assert first.read_bytes() != before[first]
+            raise PermissionError("second replay replacement failed")
+        return real_replace(incoming, target)
+
+    def merge(*args: object, **kwargs: object) -> None:
+        if kwargs["previous"] == second:
+            assert first.read_bytes() == before[first]
+            raise PermissionError("second replay staging failed")
+        real_merge(*args, **kwargs)  # type: ignore[arg-type]
+
+    with monkeypatch.context() as patch:
+        if phase == "staging":
+            patch.setattr(compare, "merge_records", merge)
+        else:
+            patch.setattr(Path, "replace", replace)
+        with pytest.raises(PermissionError, match="second replay"):
+            run_comparison(
+                config,
+                cases,
+                client_factory=lambda model: FakeClient(
+                    [narrative_reply(empfehlung="Eine Materialprüfung ist sinnvoll.")], model=model
+                ),
+            )
+    assert {path: path.read_bytes() for path in paths} == before
+    doc.write_text(placeholder, encoding="utf-8")
+    figure.unlink()
+    run_comparison(
+        config,
+        cases,
+        client_factory=lambda model: ReplayClient.from_directory(config.replay_dir, model),
+        source="replay",
+        record_replays=False,
+    )
+    assert doc.read_bytes() == before[doc]
+    assert figure.read_bytes() == before[figure]
