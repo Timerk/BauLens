@@ -109,6 +109,7 @@ class ComparisonRun(BaseModel):
     info: RunInfo
     metrics: list[ModelMetrics]
     run_dir: str
+    recording_info: RunInfo | None = None
 
 
 class RecordedComparison(BaseModel):
@@ -153,7 +154,7 @@ class RecordedComparison(BaseModel):
             if restored != recorded:
                 return None
             rows.append(restored)
-        return run.model_copy(update={"info": self.info, "metrics": rows})
+        return run.model_copy(update={"recording_info": self.info, "metrics": rows})
 
 
 def _input_digests(cases: Sequence[InspectionInput]) -> dict[str, str]:
@@ -482,10 +483,10 @@ def summary_block(run: ComparisonRun, *, with_vram: bool = True) -> str:
     if info.cpu_before_percent >= SHARED_LOAD_PERCENT:
         notes.append("measured under shared load, so latencies are pessimistic")
     if info.source == "replay":
-        notes.append(
-            "re-scored from recorded replies: latencies are those of the recorded run and "
-            "resource columns are not measured"
-        )
+        if run.recording_info is not None:
+            notes.append(f"using measurements from {run.recording_info.finished_at[:10]}")
+        else:
+            notes.append("re-scored from recorded replies without a matching measurement archive")
     if info.reused:
         notes.append(
             "results of "
@@ -728,7 +729,7 @@ def _finish_comparison(
                 if config.results_doc is not None:
                     locks.enter_context(_destination_lock(project_path(config.results_doc)))
                 published = _stage_publication(
-                    run,
+                    run.model_copy(update={"info": publication.info}),
                     config,
                     labels=labels,
                     legacy_laptop=publication.legacy_laptop,

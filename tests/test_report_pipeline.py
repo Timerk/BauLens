@@ -422,7 +422,13 @@ def test_compare_from_replay_uses_the_recorded_replies(tmp_path: Path) -> None:
     row = replayed.metrics[0]
     assert row.replay_misses == 0 and row.faithful_final == 1.0
     assert row.load_time_s is not None and row.loaded_vram_bytes == 10
-    assert replayed.info == live_run.info
+    assert replayed.info.source == "replay"
+    assert replayed.info.started_at >= live_run.info.finished_at
+    assert replayed.recording_info == live_run.info
+    summary = json.loads((Path(replayed.run_dir) / "summary.json").read_bytes())
+    assert summary["info"]["source"] == "replay"
+    assert summary["info"]["started_at"] == replayed.info.started_at
+    assert summary["recording_info"]["finished_at"] == live_run.info.finished_at
     assert replayed.metrics == live_run.metrics
     assert doc.read_bytes() == live
     assert figure.read_bytes() == live_figure

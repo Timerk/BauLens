@@ -432,5 +432,7 @@ before reusing results. Offline replay regenerates the page sections and figure 
 recorded replies and `comparison.json` in the replay directory. The laptop manifest recovers
 the missing resource and template measurements in a separate `backfilled` field, using the
 units and precision shown in the published table.
+The offline summary records its replay timestamps in `info` and the original run in
+`recording_info`. The published page uses the original run date.
 Use `--no-docs` for a re-score that writes only run artifacts. Partial comparisons of a
 published run keep updated replay copies with their run artifacts.
