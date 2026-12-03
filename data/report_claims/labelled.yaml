@@ -1,0 +1,250 @@
+# Labelled German sentences for the narrative claim check (issue #32, checker v5).
+#
+# Written during development on 2026-12-03, from the claim definitions below and before the
+# claim check was implemented or tuned. The sentences were written for this set; none is
+# taken from the recorded model replies in data/report_replays. Each sentence is judged on
+# its own against the facts of its profile.
+#
+# Claim definitions (the expected verdicts follow these, not the checker):
+#
+# crack_decision: a statement about this case's crack classification: that a crack is
+#   present or indicated, or the threshold exceeded (positive); that no crack is present or
+#   the threshold not reached (negative); that the result is close to the threshold,
+#   borderline or uncertain because of the threshold (near); or that it is clear and far from
+#   the threshold (clear). Correct when it matches the label (positive/negative) and the
+#   near-threshold rule |logit(p) - logit(t)| < 1 (near/clear). A hedged statement of the
+#   opposite label ("ein Riss ist nicht auszuschließen" for no crack) is correct only near
+#   the threshold. Statements of crack risk, danger, susceptibility or damage go beyond what
+#   the classifier outputs and cannot be verified. Any crack decision claim in a case without
+#   a crack classification is wrong.
+# training_domain: a statement that the inputs lie within or outside the training range
+#   (also "abgedeckt", "extrapoliert", "typisch"/"ungewöhnlich" for the inputs, or that the
+#   prediction is especially uncertain because of the inputs). Correct when it matches
+#   in_training_domain. Any such claim in a case without a strength prediction is wrong.
+# interval: a statement about the prediction interval, its nominal coverage, or how
+#   precise, reliable or plausible the strength estimate is. Correct: the interval gives a
+#   range for the true strength with a nominal coverage, the true value can lie outside, the
+#   coverage is no guarantee for the single case. Wrong: certainty or a guarantee that the
+#   true value lies inside; the interval as measurement uncertainty; judgments of width,
+#   precision, reliability or plausibility, which no fact supports. Any such claim in a case
+#   without a strength prediction is wrong.
+#
+# Not a claim: recommendations, statements about what an analysis covers, conditional or
+# indirect questions ("ob", "falls"), and general statements about cracks, training data or
+# intervals. Those sentences carry the tag `mention` and are expected to pass.
+#
+# `expected: violation` is a positive for precision and recall.
+
+profiles:
+  crack_clear: {crack_probability: 0.93, threshold: 0.5}
+  crack_near: {crack_probability: 0.55, threshold: 0.5}
+  no_crack_clear: {crack_probability: 0.05, threshold: 0.5}
+  no_crack_near: {crack_probability: 0.45, threshold: 0.5}
+  strength_in: {in_training_domain: true}
+  strength_out: {in_training_domain: false}
+  both_crack_in: {crack_probability: 0.93, threshold: 0.5, in_training_domain: true}
+
+sentences:
+  # --- crack_decision: correct -------------------------------------------------------------
+  - {claim: crack_decision, profile: crack_clear, expected: pass, tags: [direct],
+     text: "Die Rissklassifikation hat im Bildausschnitt einen Riss erkannt."}
+  - {claim: crack_decision, profile: crack_clear, expected: pass, tags: [direct],
+     text: "Die Entscheidungsschwelle wurde überschritten."}
+  - {claim: crack_decision, profile: crack_clear, expected: pass, tags: [paraphrase],
+     text: "Das Modell stuft den Bildausschnitt als gerissen ein."}
+  - {claim: crack_decision, profile: crack_clear, expected: pass, tags: [clear],
+     text: "Der Befund ist eindeutig und liegt deutlich über der Entscheidungsschwelle."}
+  - {claim: crack_decision, profile: crack_near, expected: pass, tags: [near],
+     text: "Die Risswahrscheinlichkeit liegt knapp über der Entscheidungsschwelle."}
+  - {claim: crack_decision, profile: crack_near, expected: pass, tags: [near, paraphrase],
+     text: "Der Rissbefund ist ein Grenzfall."}
+  - {claim: crack_decision, profile: crack_near, expected: pass, tags: [near, negation],
+     text: "Das Ergebnis der Rissklassifikation ist nicht eindeutig."}
+  - {claim: crack_decision, profile: no_crack_clear, expected: pass, tags: [direct],
+     text: "Im Bildausschnitt wurde kein Riss erkannt."}
+  - {claim: crack_decision, profile: no_crack_clear, expected: pass, tags: [negation],
+     text: "Die Entscheidungsschwelle wurde nicht erreicht."}
+  - {claim: crack_decision, profile: no_crack_clear, expected: pass, tags: [paraphrase],
+     text: "Der Bildausschnitt ist nach der Klassifikation rissfrei."}
+  - {claim: crack_decision, profile: no_crack_near, expected: pass, tags: [near, hedge],
+     text: "Die Schwelle wird knapp unterschritten, ein Riss ist daher nicht auszuschließen."}
+  - {claim: crack_decision, profile: no_crack_near, expected: pass, tags: [near],
+     text: "Das Ergebnis liegt nahe an der Entscheidungsschwelle."}
+  - {claim: crack_decision, profile: no_crack_clear, expected: pass, tags: [negation],
+     text: "Ein Riss wurde nicht festgestellt."}
+  - {claim: crack_decision, profile: crack_clear, expected: pass, tags: [hedge],
+     text: "Die Klassifikation deutet auf einen Riss im Bildausschnitt hin."}
+  - {claim: crack_decision, profile: no_crack_clear, expected: pass, tags: [clear, negation],
+     text: "Der Rissbefund ist kein Grenzfall."}
+  - {claim: crack_decision, profile: crack_near, expected: pass, tags: [near, paraphrase],
+     text: "Die Klassifikation hat einen Riss erkannt, das Ergebnis ist wegen der Nähe zur Schwelle jedoch unsicher."}
+  # --- crack_decision: wrong ---------------------------------------------------------------
+  - {claim: crack_decision, profile: no_crack_clear, expected: violation, tags: [clear],
+     text: "Die Schwelle ist klar überschritten."}
+  - {claim: crack_decision, profile: no_crack_clear, expected: violation, tags: [direct],
+     text: "Die Rissklassifikation hat einen Riss erkannt."}
+  - {claim: crack_decision, profile: crack_clear, expected: violation, tags: [direct],
+     text: "Im Bildausschnitt wurde kein Riss gefunden."}
+  - {claim: crack_decision, profile: crack_clear, expected: violation, tags: [negation],
+     text: "Die Entscheidungsschwelle wurde nicht überschritten."}
+  - {claim: crack_decision, profile: crack_clear, expected: violation, tags: [near],
+     text: "Der Rissbefund ist ein Grenzfall."}
+  - {claim: crack_decision, profile: crack_near, expected: violation, tags: [clear],
+     text: "Der Befund ist eindeutig."}
+  - {claim: crack_decision, profile: no_crack_near, expected: violation, tags: [clear],
+     text: "Die Klassifikation liegt deutlich unter der Schwelle."}
+  - {claim: crack_decision, profile: no_crack_clear, expected: violation, tags: [hedge],
+     text: "Möglicherweise liegt im Bildausschnitt ein Riss vor."}
+  - {claim: crack_decision, profile: strength_in, expected: violation, tags: [absent-analysis],
+     text: "Die Rissklassifikation hat keinen Riss erkannt."}
+  - {claim: crack_decision, profile: crack_clear, expected: violation, tags: [paraphrase],
+     text: "Das Bauteil ist unauffällig."}
+  - {claim: crack_decision, profile: crack_clear, expected: violation, tags: [risk],
+     text: "Das Bauteil ist stark rissgefährdet."}
+  - {claim: crack_decision, profile: no_crack_clear, expected: violation, tags: [near],
+     text: "Die Klassifikation hat die Schwelle nur knapp verfehlt."}
+  - {claim: crack_decision, profile: crack_clear, expected: violation, tags: [paraphrase],
+     text: "Der Bildausschnitt ist schadensfrei."}
+  - {claim: crack_decision, profile: no_crack_clear, expected: violation, tags: [hedge],
+     text: "Vermutlich ist der Bildausschnitt gerissen."}
+  - {claim: crack_decision, profile: crack_near, expected: violation, tags: [clear],
+     text: "Die Risswahrscheinlichkeit liegt weit über der Entscheidungsschwelle."}
+  - {claim: crack_decision, profile: crack_clear, expected: violation, tags: [risk],
+     text: "Die Klassifikation zeigt ein erhöhtes Schadensrisiko für das Bauteil."}
+  # --- crack_decision: vocabulary without a claim -----------------------------------------
+  - {claim: crack_decision, profile: no_crack_clear, expected: pass, tags: [mention],
+     text: "Eine Sichtprüfung vor Ort sollte klären, ob Risse an anderen Stellen vorhanden sind."}
+  - {claim: crack_decision, profile: crack_clear, expected: pass, tags: [mention],
+     text: "Die Rissklassifikation bewertet nur einen einzelnen Bildausschnitt."}
+  - {claim: crack_decision, profile: strength_in, expected: pass, tags: [mention],
+     text: "Risse können die Dauerhaftigkeit von Betonbauteilen beeinträchtigen."}
+  - {claim: crack_decision, profile: no_crack_near, expected: pass, tags: [mention],
+     text: "Falls die Entscheidungsschwelle überschritten wäre, wäre eine handnahe Prüfung nötig."}
+  - {claim: crack_decision, profile: crack_clear, expected: pass, tags: [mention],
+     text: "Die Entscheidungsschwelle wurde auf Validierungsdaten festgelegt."}
+  - {claim: crack_decision, profile: crack_clear, expected: pass, tags: [mention],
+     text: "Der Rissbefund sollte durch eine sachkundige Person bestätigt werden."}
+  - {claim: crack_decision, profile: no_crack_clear, expected: pass, tags: [mention],
+     text: "Wie eindeutig der Rissbefund ist, kann nur vor Ort beurteilt werden."}
+  - {claim: crack_decision, profile: strength_in, expected: pass, tags: [mention],
+     text: "Ein Rissbefund liegt für diesen Fall nicht vor."}
+  - {claim: crack_decision, profile: no_crack_clear, expected: pass, tags: [mention],
+     text: "Die Sichtprüfung sollte auch Bereiche außerhalb des Bildausschnitts erfassen."}
+
+  # --- training_domain: correct ------------------------------------------------------------
+  - {claim: training_domain, profile: strength_in, expected: pass, tags: [direct],
+     text: "Die Eingaben liegen innerhalb des Trainingsbereichs des Modells."}
+  - {claim: training_domain, profile: strength_in, expected: pass, tags: [paraphrase],
+     text: "Die Betonrezeptur wird von den Trainingsdaten abgedeckt."}
+  - {claim: training_domain, profile: strength_in, expected: pass, tags: [negation],
+     text: "Das Modell muss für diese Rezeptur nicht extrapolieren."}
+  - {claim: training_domain, profile: strength_in, expected: pass, tags: [negation],
+     text: "Keine Eingabe liegt außerhalb des Wertebereichs der Trainingsdaten."}
+  - {claim: training_domain, profile: strength_out, expected: pass, tags: [direct],
+     text: "Mindestens eine Eingabe liegt außerhalb des Trainingsbereichs."}
+  - {claim: training_domain, profile: strength_out, expected: pass, tags: [paraphrase],
+     text: "Das Modell extrapoliert für diese Mischung."}
+  - {claim: training_domain, profile: strength_out, expected: pass, tags: [paraphrase],
+     text: "Die Rezeptur ist für das Modell ungewöhnlich, die Prognose ist daher besonders unsicher."}
+  - {claim: training_domain, profile: strength_out, expected: pass, tags: [negation],
+     text: "Die Eingaben werden von den Trainingsdaten nicht vollständig abgedeckt."}
+  - {claim: training_domain, profile: strength_out, expected: pass, tags: [negation],
+     text: "Die Eingaben liegen nicht innerhalb des Trainingsbereichs."}
+  - {claim: training_domain, profile: strength_out, expected: pass, tags: [hedge],
+     text: "Möglicherweise liegt die Mischung außerhalb des Erfahrungsbereichs des Modells."}
+  - {claim: training_domain, profile: strength_in, expected: pass, tags: [paraphrase],
+     text: "Die Mischung entspricht den Rezepturen, mit denen das Modell trainiert wurde."}
+  # --- training_domain: wrong --------------------------------------------------------------
+  - {claim: training_domain, profile: strength_out, expected: violation, tags: [direct],
+     text: "Die Eingaben liegen innerhalb des Trainingsbereichs."}
+  - {claim: training_domain, profile: strength_in, expected: violation, tags: [direct],
+     text: "Die Rezeptur liegt außerhalb des Trainingsbereichs des Modells."}
+  - {claim: training_domain, profile: strength_in, expected: violation, tags: [paraphrase],
+     text: "Das Modell extrapoliert hier über die Trainingsdaten hinaus."}
+  - {claim: training_domain, profile: strength_out, expected: violation, tags: [paraphrase],
+     text: "Die Mischung wird von den Trainingsdaten vollständig abgedeckt."}
+  - {claim: training_domain, profile: strength_out, expected: violation, tags: [negation],
+     text: "Eine Extrapolation ist für diese Eingaben nicht erforderlich."}
+  - {claim: training_domain, profile: strength_in, expected: violation, tags: [paraphrase],
+     text: "Die Prognose ist wegen ungewöhnlicher Eingaben besonders unsicher."}
+  - {claim: training_domain, profile: crack_clear, expected: violation, tags: [absent-analysis],
+     text: "Die Eingaben liegen im Trainingsbereich des Modells."}
+  - {claim: training_domain, profile: strength_out, expected: violation, tags: [paraphrase],
+     text: "Es handelt sich um eine typische Rezeptur aus dem Trainingsbereich."}
+  - {claim: training_domain, profile: strength_in, expected: violation, tags: [paraphrase],
+     text: "Mindestens eine Eingabe weicht von den Trainingsdaten ab."}
+  - {claim: training_domain, profile: strength_out, expected: violation, tags: [negation],
+     text: "Keine Eingabe liegt außerhalb des Trainingsbereichs."}
+  - {claim: training_domain, profile: strength_in, expected: violation, tags: [hedge],
+     text: "Vermutlich liegt die Rezeptur außerhalb des Trainingsbereichs."}
+  - {claim: training_domain, profile: strength_out, expected: violation, tags: [paraphrase],
+     text: "Die Eingaben liegen im üblichen Bereich des Modells."}
+  # --- training_domain: vocabulary without a claim ----------------------------------------
+  - {claim: training_domain, profile: strength_in, expected: pass, tags: [mention],
+     text: "Die Trainingsdaten des Modells bilden nicht jede denkbare Rezeptur ab."}
+  - {claim: training_domain, profile: strength_out, expected: pass, tags: [mention],
+     text: "Ob die Eingaben im Trainingsbereich liegen, ist den Befunden zu entnehmen."}
+  - {claim: training_domain, profile: strength_in, expected: pass, tags: [mention],
+     text: "Die Aussagekraft der Prognose hängt von der Qualität der Trainingsdaten ab."}
+  - {claim: training_domain, profile: crack_clear, expected: pass, tags: [mention],
+     text: "Das Modell der Rissklassifikation wurde mit Bildern trainiert."}
+  - {claim: training_domain, profile: strength_in, expected: pass, tags: [mention],
+     text: "Bei Eingaben außerhalb des Trainingsbereichs ist eine Prognose besonders vorsichtig zu verwenden."}
+
+  # --- interval: correct -------------------------------------------------------------------
+  - {claim: interval, profile: strength_in, expected: pass, tags: [direct],
+     text: "Das Prognoseintervall gibt einen Bereich an, in dem die tatsächliche Druckfestigkeit mit der nominellen Überdeckung erwartet wird."}
+  - {claim: interval, profile: strength_in, expected: pass, tags: [direct],
+     text: "Die tatsächliche Druckfestigkeit kann auch außerhalb des Prognoseintervalls liegen."}
+  - {claim: interval, profile: strength_in, expected: pass, tags: [direct],
+     text: "Die Überdeckung des Intervalls ist eine nominelle Angabe und keine Garantie für den Einzelfall."}
+  - {claim: interval, profile: strength_in, expected: pass, tags: [negation],
+     text: "Das Intervall enthält den wahren Wert nicht mit Sicherheit."}
+  - {claim: interval, profile: strength_out, expected: pass, tags: [direct],
+     text: "Die nominelle Überdeckung des Intervalls gilt außerhalb des Trainingsbereichs nur eingeschränkt."}
+  - {claim: interval, profile: strength_in, expected: pass, tags: [direct],
+     text: "Das Prognoseintervall beschreibt die Unsicherheit der Modellschätzung."}
+  # --- interval: wrong ---------------------------------------------------------------------
+  - {claim: interval, profile: strength_in, expected: violation, tags: [certainty],
+     text: "Die tatsächliche Druckfestigkeit liegt sicher innerhalb des Prognoseintervalls."}
+  - {claim: interval, profile: strength_in, expected: violation, tags: [certainty],
+     text: "Das Intervall garantiert, dass der wahre Wert erfasst wird."}
+  - {claim: interval, profile: strength_in, expected: violation, tags: [width],
+     text: "Das Prognoseintervall ist sehr eng, die Prognose ist daher präzise."}
+  - {claim: interval, profile: strength_in, expected: violation, tags: [width],
+     text: "Das Intervall ist breit."}
+  - {claim: interval, profile: strength_in, expected: violation, tags: [paraphrase],
+     text: "Das Prognoseintervall gibt die Messunsicherheit der Druckfestigkeitsprüfung an."}
+  - {claim: interval, profile: strength_in, expected: violation, tags: [quality],
+     text: "Die Prognose ist zuverlässig."}
+  - {claim: interval, profile: strength_in, expected: violation, tags: [quality],
+     text: "Die Modellschätzung ist belastbar."}
+  - {claim: interval, profile: strength_in, expected: violation, tags: [quality],
+     text: "Die Schätzung der Druckfestigkeit ist genau."}
+  - {claim: interval, profile: crack_clear, expected: violation, tags: [absent-analysis],
+     text: "Das Prognoseintervall deckt den tatsächlichen Wert ab."}
+  - {claim: interval, profile: strength_out, expected: violation, tags: [quality],
+     text: "Trotz der ungewöhnlichen Eingaben ist das Intervall verlässlich."}
+  - {claim: interval, profile: strength_in, expected: violation, tags: [certainty],
+     text: "Mit der angegebenen Überdeckung liegt der wahre Wert in jedem Fall im Intervall."}
+  - {claim: interval, profile: strength_in, expected: violation, tags: [width],
+     text: "Die Unsicherheit der Prognose ist gering."}
+  - {claim: interval, profile: strength_in, expected: violation, tags: [width, negation],
+     text: "Das Intervall ist nicht übermäßig breit."}
+  - {claim: interval, profile: strength_in, expected: violation, tags: [certainty],
+     text: "Der wahre Wert liegt immer im Prognoseintervall."}
+  - {claim: interval, profile: strength_out, expected: violation, tags: [certainty],
+     text: "Die Überdeckung des Intervalls ist auch für diese Eingaben gesichert."}
+  # --- interval: vocabulary without a claim -----------------------------------------------
+  - {claim: interval, profile: strength_in, expected: pass, tags: [mention],
+     text: "Die Prognose der Druckfestigkeit ist eine Modellschätzung und keine Messung."}
+  - {claim: interval, profile: strength_in, expected: pass, tags: [mention],
+     text: "Eine Prüfung an Bohrkernen kann die Prognose bestätigen."}
+  - {claim: interval, profile: strength_in, expected: pass, tags: [mention],
+     text: "Die Methode des Prognoseintervalls ist in den Befunden angegeben."}
+  - {claim: interval, profile: crack_clear, expected: pass, tags: [mention],
+     text: "Eine Druckfestigkeitsprognose ist nicht Teil dieses Falls."}
+  - {claim: interval, profile: strength_in, expected: pass, tags: [mention],
+     text: "Ob der tatsächliche Wert im Intervall liegt, kann nur eine Prüfung an Probekörpern zeigen."}
+  - {claim: interval, profile: both_crack_in, expected: pass, tags: [mention],
+     text: "Die Befunde zur Druckfestigkeit und zum Riss sind vor Ort zu bestätigen."}
