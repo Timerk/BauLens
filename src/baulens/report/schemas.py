@@ -144,7 +144,7 @@ class NumberCheck(_Model):
     start: int
     end: int
     text: str
-    kind: Literal["number", "numeral", "date", "time", "reference", "brace", "finding"]
+    kind: Literal["number", "numeral", "date", "time", "reference", "brace", "finding", "claim"]
     value: str | None = None
     unit: str | None = None
     status: CheckStatus
