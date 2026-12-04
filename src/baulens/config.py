@@ -161,6 +161,8 @@ class SensorConfig(PipelineConfig):
 
 GenerationMode = Literal["free", "narrative"]
 NarrativeChoice = Literal["template", "llm"]
+NarrativeCheckerVersion = Literal[4, 5]
+"""Narrative check: 4 (numerals and findings lexicon) or 5 (4 plus the claim check)."""
 DEFAULT_CRACK_NEAR_THRESHOLD_LOGIT_DELTA = 1.0
 
 
@@ -181,6 +183,12 @@ class ReportConfig(PipelineConfig):
         "small local models did not write acceptable narratives in the evaluation",
     )
     generation_mode: GenerationMode = "narrative"
+    narrative_checker: NarrativeCheckerVersion = Field(
+        default=5,
+        description="Narrative check for new live LLM narratives: 5 adds the claim check "
+        "(ADR 0008), 4 is the check of the published comparison; replays and "
+        "`report compare` always use 4, the version the replies were recorded with",
+    )
     crack_near_threshold_logit_delta: float = Field(
         default=DEFAULT_CRACK_NEAR_THRESHOLD_LOGIT_DELTA,
         gt=0,

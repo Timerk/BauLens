@@ -1,7 +1,8 @@
 """Static report figures (PNG) for the crack classifier."""
 
+import functools
 import io
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.figure import Figure
+from matplotlib.typing import RcKeyType
 from numpy.typing import NDArray
 from PIL import Image
 
@@ -26,24 +28,34 @@ MUTED = "#666666"
 GRID = "#e5e5e5"
 MAX_PNG_BYTES = 290_000
 
-plt.rcParams.update(
-    {
-        "figure.dpi": 110,
-        "font.size": 9,
-        "axes.edgecolor": MUTED,
-        "axes.labelcolor": TEXT,
-        "axes.titlesize": 10,
-        "axes.spines.top": False,
-        "axes.spines.right": False,
-        "axes.grid": True,
-        "grid.color": GRID,
-        "grid.linewidth": 0.8,
-        "xtick.color": MUTED,
-        "ytick.color": MUTED,
-        "lines.linewidth": 2,
-        "legend.frameon": False,
-    }
-)
+STYLE: dict[RcKeyType, Any] = {
+    "figure.dpi": 110,
+    "font.size": 9,
+    "axes.edgecolor": MUTED,
+    "axes.labelcolor": TEXT,
+    "axes.titlesize": 10,
+    "axes.spines.top": False,
+    "axes.spines.right": False,
+    "axes.grid": True,
+    "grid.color": GRID,
+    "grid.linewidth": 0.8,
+    "xtick.color": MUTED,
+    "ytick.color": MUTED,
+    "lines.linewidth": 2,
+    "legend.frameon": False,
+}
+"""Figure style; applied only while a figure is drawn, never to the global rcParams."""
+
+
+def _styled[**P](draw: Callable[P, None]) -> Callable[P, None]:
+    """Draw and save inside :data:`STYLE`, so importing this module changes nothing."""
+
+    @functools.wraps(draw)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> None:
+        with plt.rc_context(STYLE):
+            draw(*args, **kwargs)
+
+    return wrapper
 
 
 def targets(config: CracksConfig, name: str) -> list[Path]:
@@ -71,6 +83,7 @@ def save(figure: Figure, paths: Sequence[Path]) -> None:
         path.write_bytes(payload)
 
 
+@_styled
 def learning_curves(history: pd.DataFrame, best_epoch: int, paths: Sequence[Path]) -> None:
     figure, (loss_ax, f1_ax) = plt.subplots(1, 2, figsize=(8, 3.2))
     loss_ax.plot(history["epoch"], history["train_loss"], color=SERIES[0], label="train")
@@ -117,6 +130,7 @@ def learning_curves(history: pd.DataFrame, best_epoch: int, paths: Sequence[Path
     save(figure, paths)
 
 
+@_styled
 def confusion_matrix(metrics: dict[str, float], paths: Sequence[Path], title: str) -> None:
     matrix = np.array([[metrics["tn"], metrics["fp"]], [metrics["fn"], metrics["tp"]]])
     figure, ax = plt.subplots(figsize=(3.4, 3))
@@ -133,6 +147,7 @@ def confusion_matrix(metrics: dict[str, float], paths: Sequence[Path], title: st
     save(figure, paths)
 
 
+@_styled
 def roc_pr(
     labels: NDArray[np.int64], probabilities: NDArray[np.float64], paths: Sequence[Path]
 ) -> None:
@@ -148,6 +163,7 @@ def roc_pr(
     save(figure, paths)
 
 
+@_styled
 def reliability(result: Calibration, paths: Sequence[Path], title: str) -> None:
     figure, ax = plt.subplots(figsize=(3.6, 3.4))
     ax.plot([0, 1], [0, 1], color=MUTED, linewidth=1, linestyle="--", label="perfect")
@@ -182,6 +198,7 @@ def reliability(result: Calibration, paths: Sequence[Path], title: str) -> None:
     save(figure, paths)
 
 
+@_styled
 def gallery(
     images: Sequence[Image.Image],
     captions: Sequence[str],
@@ -209,6 +226,7 @@ def gallery(
     save(figure, paths)
 
 
+@_styled
 def robustness(rows: Sequence[dict[str, Any]], paths: Sequence[Path]) -> None:
     """Dot plot of recall and precision per corruption (zoomed axis; dots, not bars)."""
     frame = pd.DataFrame(rows)
@@ -237,6 +255,7 @@ def robustness(rows: Sequence[dict[str, Any]], paths: Sequence[Path]) -> None:
     save(figure, paths)
 
 
+@_styled
 def leakage(
     correlations: NDArray[np.float64],
     threshold: float,

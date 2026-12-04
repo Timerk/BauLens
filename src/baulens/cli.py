@@ -403,6 +403,13 @@ def report_generate(
         return
     if result.source != "template" and chosen == "free":
         _say(console, "EXPERIMENTELL: Freitext-Modus, Zahlenprüfung nach bestem Bemühen.")
+    elif result.source == "live" and config.narrative_checker == 5:
+        _say(
+            console,
+            "EXPERIMENTELL: Sprachmodell-Bewertung, geprüft auf Zahlen, Befunde und erkannte "
+            "Aussagen zu Rissbefund, Trainingsbereich und Prognoseintervall, die nur der Code "
+            "machen darf (Prüfung v5); Wahrheitsgehalt nicht geprüft.",
+        )
     elif result.source != "template":
         _say(
             console,
@@ -527,6 +534,63 @@ def report_compare(
     )
     _say(console, metrics_table(run.metrics))
     _say(console, f"results: {run.run_dir}")
+
+
+@report_app.command("recheck")
+def report_recheck(
+    config_path: ReportConfigOption = Path("configs/report.yaml"),
+    update_docs: Annotated[
+        bool,
+        typer.Option("--docs/--no-docs", help="Write the re-check section of the results page."),
+    ] = True,
+) -> None:
+    """Re-check the recorded accepted narratives with checker v5 and the claim audit (offline).
+
+    The results page is updated only for the published run (same models, cases and recorded
+    replies as its comparison.json); any other configuration is written to a scratch file.
+    """
+    from baulens.report.recheck import (
+        claim_set_block,
+        publication_mismatch,
+        recheck_block,
+        recheck_marker,
+        recheck_recorded,
+        render_blocks,
+        scratch_path,
+    )
+
+    config = load_config(config_path, ReportConfig)
+    cases = load_cases(project_path(config.cases_path))
+    block = recheck_block(recheck_recorded(config, cases), config_path)
+    console = Console()
+    _say(console, block)
+    if not update_docs or config.results_doc is None:
+        return
+    marker = recheck_marker(config)
+    blocks = {marker: block, "claim-set": claim_set_block()}
+    mismatch = publication_mismatch(config, cases)
+    if mismatch is not None:
+        scratch = scratch_path(config)
+        scratch.parent.mkdir(parents=True, exist_ok=True)
+        scratch.write_bytes("\n".join(blocks.values()).encode("utf-8"))
+        typer.echo(
+            f"not published to {config.results_doc}: {mismatch}. Re-check written to {scratch}.",
+            err=True,
+        )
+        return
+    path = project_path(config.results_doc)
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    rendered = render_blocks(text, blocks)
+    if rendered is None:
+        typer.echo(
+            f"{config.results_doc} needs exactly one <!-- {marker}:begin/end --> and one "
+            "<!-- claim-set:begin/end --> block.",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    if rendered != text:
+        path.write_bytes(rendered.encode("utf-8"))
+    _say(console, f"updated {config.results_doc}")
 
 
 @report_app.command("make-cases")

@@ -12,9 +12,13 @@ Two modes share one policy:
     Code renders every finding (summary, strength, crack: all numbers, units, intervals,
     comparisons, decisions, identifiers and dates). The model writes only an assessment,
     limitations and recommendations; :mod:`baulens.report.narrative` rejects any numeral,
-    brace or restated finding in them. A rejected narrative is replaced by the template
-    narrative, so the delivered report is always code findings plus a checked or a template
-    narrative, labelled as such.
+    brace or restated finding in them and, with checker v5 (the default for new live
+    narratives), any crack-decision, training-domain or interval claim at all, true or
+    false: under v5 code states those facts, including fixed sentences on the interval and
+    extrapolation in the strength finding. Replays keep v4, the check they were recorded
+    with. A rejected narrative is
+    replaced by the template narrative, so the delivered report is always code findings plus
+    a checked or a template narrative, labelled as such.
 ``free`` (experimental, not a delivery mode)
     The model writes every number itself and the checker verifies form, unit and role on a
     best-effort basis. Kept as the evaluated unconstrained baseline; its known false
@@ -37,12 +41,17 @@ import time
 
 from pydantic import ValidationError
 
-from baulens.config import DEFAULT_CRACK_NEAR_THRESHOLD_LOGIT_DELTA, NarrativeChoice, ReportConfig
+from baulens.config import (
+    DEFAULT_CRACK_NEAR_THRESHOLD_LOGIT_DELTA,
+    NarrativeCheckerVersion,
+    NarrativeChoice,
+    ReportConfig,
+)
 from baulens.report.clients import GenerationOptions, LLMClient, LLMError
 from baulens.report.completeness import check_completeness
 from baulens.report.facts import FactSheet, build_facts
 from baulens.report.faithfulness import check_sections
-from baulens.report.narrative import check_narrative
+from baulens.report.narrative import COMPARISON_NARRATIVE_CHECKER, check_narrative
 from baulens.report.prompting import (
     ChatMessage,
     DraftError,
@@ -208,7 +217,7 @@ def _template_result(
 
 
 def _check(
-    text: str, sheet: FactSheet, mode: Mode
+    text: str, sheet: FactSheet, mode: Mode, checker: NarrativeCheckerVersion
 ) -> tuple[ReportDraft, FaithfulnessResult, dict[str, str] | None]:
     """Parse a reply, build the draft to show and check it.
 
@@ -220,12 +229,13 @@ def _check(
         draft = parse_draft(text, sheet)
         return draft, check_sections(draft.sections(), sheet), None
     narrative = parse_narrative(text)
-    combined = {**template_facts(sheet), **narrative}
+    combined = {**template_facts(sheet, claim_notes=checker == 5), **narrative}
     try:
         draft = ReportDraft.model_validate(combined)
     except ValidationError as error:
         raise DraftError(f"Bericht ungültig: {error.errors()[0]['msg']}") from error
-    return draft, check_narrative(narrative), {str(k): v for k, v in narrative.items()}
+    result = check_narrative(narrative, version=checker)
+    return draft, result, {str(k): v for k, v in narrative.items()}
 
 
 def facts_check(
@@ -245,6 +255,7 @@ def generate_report(
     *,
     narrative_source: NarrativeChoice | None = None,
     mode: Mode | None = None,
+    narrative_checker: NarrativeCheckerVersion | None = None,
 ) -> ReportResult:
     """The report to deliver for ``case``.
 
@@ -252,11 +263,16 @@ def generate_report(
     template report: code findings plus the template narrative, with no model call. Only with
     ``narrative_source="llm"`` is ``client`` asked for a draft, which is delivered only if it
     passes its check and is labelled experimental.
+
+    ``narrative_checker`` defaults to ``config.narrative_checker`` (v5) for a live or fake
+    client and to v4 for a :class:`ReplayClient`: recorded replies were corrected under v4,
+    and a stricter check would ask for corrections that were never recorded.
     """
     if (narrative_source or config.narrative_source) == "template":
         return generate_template(case, config=config)
+    checker = narrative_checker or narrative_checker_for(client, config)
     try:
-        return _generate_with_model(case, client, config, mode or config.generation_mode)
+        return _generate_with_model(case, client, config, mode or config.generation_mode, checker)
     except Exception as error:
         # Delivery must never fail: an unexpected error anywhere on the model path (client,
         # parsing, rendering) delivers the template, labelled with the reason.
@@ -267,8 +283,20 @@ def generate_report(
         )
 
 
+def narrative_checker_for(client: LLMClient, config: ReportConfig) -> NarrativeCheckerVersion:
+    """The narrative check for ``client``: v4 for recorded replies and for recording them
+    (recordings are replayed with v4), else the config's."""
+    if client.source == "replay" or isinstance(client, RecordingClient):
+        return COMPARISON_NARRATIVE_CHECKER
+    return config.narrative_checker
+
+
 def _generate_with_model(
-    case: InspectionInput, client: LLMClient, config: ReportConfig, mode: Mode
+    case: InspectionInput,
+    client: LLMClient,
+    config: ReportConfig,
+    mode: Mode,
+    checker: NarrativeCheckerVersion,
 ) -> ReportResult:
     sheet = build_facts(
         case, crack_near_threshold_logit_delta=config.crack_near_threshold_logit_delta
@@ -279,7 +307,7 @@ def _generate_with_model(
         client.begin_case(case.case_id, digest, prompt.prompt_version)
     schema = draft_schema(sheet, mode)
     options = generation_options(config)
-    messages: list[ChatMessage] = initial_messages(sheet, prompt)
+    messages: list[ChatMessage] = initial_messages(sheet, prompt, claim_notes=checker == 5)
 
     attempts: list[Attempt] = []
     candidate: InspectionReport | None = None
@@ -303,7 +331,7 @@ def _generate_with_model(
             status, note = "error", f"Modellaufruf fehlgeschlagen: {error}"
             break
         try:
-            draft, final, raw = _check(response.text, sheet, mode)
+            draft, final, raw = _check(response.text, sheet, mode, checker)
         except DraftError as error:
             attempts.append(Attempt(kind=kind, response=response, schema_error=str(error)))
             if schema_retries >= config.max_schema_retries:

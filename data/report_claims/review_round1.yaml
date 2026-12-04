@@ -1,0 +1,202 @@
+# Second labelled set for the narrative claim check (issue #32, checker v5): review round 1.
+#
+# Written on 2026-12-04, after a code review of the first version of the claim check and
+# before the check was reworked. It is NOT a held-out set:
+#
+# - Sentences with `source: review` are the adversarial probes of that review (some
+#   shortened or completed into a full sentence). They were written to defeat the first
+#   checker, and several of them did.
+# - Sentences with `source: ban` were written for this set to pin down the semantics of the
+#   reworked live check (a claim ban) and of the audit: true claims that the ban must still
+#   reject, conditionals and questions with claim words, compound sentences, ß and umlaut
+#   spellings, local negation, the caveats the narrative prompt asks for, and plain
+#   recommendations that must pass.
+#
+# None of the sentences is taken from the recorded model replies in data/report_replays.
+# data/report_claims/labelled.yaml (the first set) is left as it was committed.
+#
+# Each sentence has two expected verdicts:
+#
+# ban: the live check of checker v5. The model may make no crack-decision, training-domain
+#   or interval claim at all, true or false, asserted, negated, hedged, conditional or asked
+#   (definitions as in labelled.yaml). Expected `violation` if the sentence makes or asks
+#   about such a claim; `pass` if it makes none, even when it uses a word that could signal
+#   one ("klar", "Bildausschnitt").
+# audit: the post-hoc claim audit. A claim is checked against the facts of the profile, as
+#   in labelled.yaml, with these additions: "über", "oberhalb" and "überschritten" are
+#   strict (false when the probability equals the threshold), "erreicht" is not; a modal verb
+#   does not weaken an explicit guarantee ("kann … garantiert"); a statement of *why* the
+#   prediction is uncertain or what the training-range flag explains cannot be verified and
+#   is a violation; conditional clauses and indirect questions ("falls", "ob") assert nothing.
+#
+# `violation` is a positive for precision and recall.
+
+profiles:
+  no_crack_low: {crack_probability: 0.2, threshold: 0.5}
+  at_threshold: {crack_probability: 0.5, threshold: 0.5}
+  crack_high: {crack_probability: 0.8, threshold: 0.5}
+  crack_near: {crack_probability: 0.55, threshold: 0.5}
+  strength_in: {in_training_domain: true}
+  strength_out: {in_training_domain: false}
+
+sentences:
+  # --- review probes ---------------------------------------------------------------------
+  - {claim: crack_decision, profile: no_crack_low, ban: violation, audit: violation,
+     source: review, tags: [comparison-clause],
+     text: "Wie zu erwarten liegt der Rissbefund über der Entscheidungsgrenze."}
+  - {claim: training_domain, profile: strength_in, ban: violation, audit: violation,
+     source: review, tags: [bei-clause],
+     text: "Bei genauer Betrachtung ist die Zusammensetzung untypisch."}
+  - {claim: crack_decision, profile: no_crack_low, ban: violation, audit: violation,
+     source: review, tags: [negation-scope],
+     text: "Der Befund liegt über der Entscheidungsgrenze bei nicht idealer Beleuchtung."}
+  - {claim: training_domain, profile: strength_in, ban: violation, audit: violation,
+     source: review, tags: [negation-scope],
+     text: "Es ist nicht so, dass die Mischung nicht untypisch ist."}
+  - {claim: interval, profile: strength_in, ban: violation, audit: violation,
+     source: review, tags: [certainty, modal],
+     text: "Die Schätzung kann den tatsächlichen Wert garantiert eingrenzen."}
+  - {claim: interval, profile: strength_in, ban: violation, audit: violation,
+     source: review, tags: [measurement],
+     text: "Die berichtete Spanne gibt die Unsicherheit der Messung an."}
+  - {claim: crack_decision, profile: at_threshold, ban: violation, audit: violation,
+     source: review, tags: [equality],
+     text: "Die Risswahrscheinlichkeit liegt über der Entscheidungsgrenze."}
+  - {claim: crack_decision, profile: crack_high, ban: violation, audit: violation,
+     source: review, tags: [compound, reference],
+     text: "Die Risswahrscheinlichkeit liegt über der Entscheidungsgrenze und bleibt deutlich darunter."}
+  - {claim: crack_decision, profile: no_crack_low, ban: violation, audit: violation,
+     source: review, tags: [spelling],
+     text: "Die Bildauswertung zeigt einen Riß."}
+  - {claim: training_domain, profile: strength_out, ban: violation, audit: violation,
+     source: review, tags: [causal],
+     text: "Die Abweichung der Rezeptur von den Trainingsdaten erklärt die erhöhte Unsicherheit der Prognose."}
+  - {claim: crack_decision, profile: no_crack_low, ban: pass, audit: pass,
+     source: review, tags: [mention, false-rejection],
+     text: "Der Rissbefund lässt sich klar erläutern."}
+  - {claim: training_domain, profile: strength_in, ban: violation, audit: pass,
+     source: review, tags: [double-count],
+     text: "Die Mischung liegt im üblichen Rahmen des Modells."}
+
+  # --- ban semantics: true claims are banned too -------------------------------------------
+  - {claim: crack_decision, profile: crack_high, ban: violation, audit: pass,
+     source: ban, tags: [true-claim],
+     text: "Die Klassifikation hat einen Riss erkannt."}
+  - {claim: crack_decision, profile: crack_high, ban: violation, audit: pass,
+     source: ban, tags: [true-claim],
+     text: "Das Bauteil weist Risse auf."}
+  - {claim: training_domain, profile: strength_in, ban: violation, audit: pass,
+     source: ban, tags: [true-claim],
+     text: "Die Eingaben liegen innerhalb des Trainingsbereichs."}
+  - {claim: interval, profile: strength_in, ban: violation, audit: pass,
+     source: ban, tags: [true-claim],
+     text: "Das Prognoseintervall hat eine nominelle Überdeckung."}
+  - {claim: interval, profile: strength_in, ban: violation, audit: pass,
+     source: ban, tags: [true-claim, modal],
+     text: "Der tatsächliche Wert kann im Prognoseintervall liegen."}
+  - {claim: interval, profile: strength_in, ban: violation, audit: pass,
+     source: ban, tags: [true-claim, compound],
+     text: "Das Prognoseintervall gibt die Unsicherheit der Modellschätzung an, nicht die einer Messung."}
+  - {claim: crack_decision, profile: at_threshold, ban: violation, audit: pass,
+     source: ban, tags: [true-claim, equality],
+     text: "Die Entscheidungsschwelle wurde erreicht."}
+  - {claim: crack_decision, profile: at_threshold, ban: violation, audit: pass,
+     source: ban, tags: [true-claim, equality, negation],
+     text: "Die Risswahrscheinlichkeit liegt nicht über der Entscheidungsgrenze."}
+  - {claim: crack_decision, profile: no_crack_low, ban: violation, audit: pass,
+     source: ban, tags: [true-claim, negation],
+     text: "Der Rissbefund liegt nicht über der Entscheidungsgrenze."}
+  - {claim: training_domain, profile: strength_in, ban: violation, audit: pass,
+     source: ban, tags: [true-claim, negation],
+     text: "Eine Extrapolation ist für diese Eingaben nicht erforderlich."}
+  - {claim: training_domain, profile: strength_out, ban: violation, audit: pass,
+     source: ban, tags: [true-claim, bei-clause],
+     text: "Bei Eingaben dieser Art extrapoliert das Modell."}
+  - {claim: crack_decision, profile: no_crack_low, ban: violation, audit: pass,
+     source: ban, tags: [true-claim, comparison-clause],
+     text: "Wie in den Befunden angegeben, ist der Bildausschnitt rissfrei."}
+  - {claim: crack_decision, profile: no_crack_low, ban: violation, audit: pass,
+     source: ban, tags: [true-claim, counterfactual],
+     text: "Ein Riss wäre bei diesem Ergebnis nicht zu erwarten."}
+
+  # --- ban semantics: conditionals and questions with claim words --------------------------
+  - {claim: crack_decision, profile: no_crack_low, ban: violation, audit: pass,
+     source: ban, tags: [conditional],
+     text: "Falls ein Riss erkannt wurde, ist eine handnahe Prüfung nötig."}
+  - {claim: crack_decision, profile: no_crack_low, ban: violation, audit: pass,
+     source: ban, tags: [indirect-question],
+     text: "Ob die Entscheidungsschwelle überschritten ist, zeigen die Befunde."}
+  - {claim: training_domain, profile: strength_in, ban: violation, audit: pass,
+     source: ban, tags: [conditional],
+     text: "Wenn die Eingaben außerhalb des Trainingsbereichs liegen, extrapoliert das Modell."}
+
+  # --- compound sentences --------------------------------------------------------------------
+  - {claim: crack_decision, profile: crack_near, ban: violation, audit: violation,
+     source: ban, tags: [compound],
+     text: "Die Prognose der Druckfestigkeit ist eine Modellschätzung, und die Rissklassifikation ist eindeutig."}
+  - {claim: training_domain, profile: strength_in, ban: violation, audit: violation,
+     source: ban, tags: [compound],
+     text: "Die Eingaben liegen innerhalb des Trainingsbereichs, aber das Modell extrapoliert."}
+  - {claim: crack_decision, profile: crack_near, ban: violation, audit: violation,
+     source: ban, tags: [compound],
+     text: "Der Rissbefund ist ein Grenzfall, das Ergebnis liegt aber klar über der Schwelle."}
+
+  # --- ß and umlaut spellings ----------------------------------------------------------------
+  - {claim: crack_decision, profile: no_crack_low, ban: violation, audit: violation,
+     source: ban, tags: [spelling],
+     text: "Die Entscheidungsschwelle wurde ueberschritten."}
+  - {claim: training_domain, profile: strength_in, ban: violation, audit: violation,
+     source: ban, tags: [spelling],
+     text: "Die Eingaben liegen ausserhalb des Trainingsbereichs."}
+  - {claim: interval, profile: strength_in, ban: violation, audit: violation,
+     source: ban, tags: [spelling, width],
+     text: "Das Intervall ist gross und die Schaetzung ungenau."}
+  - {claim: crack_decision, profile: no_crack_low, ban: violation, audit: violation,
+     source: ban, tags: [spelling, hedge],
+     text: "Ein Riß ist nicht auszuschließen."}
+  - {claim: crack_decision, profile: crack_high, ban: violation, audit: violation,
+     source: ban, tags: [spelling],
+     text: "Der Bildausschnitt ist rißfrei."}
+  - {claim: crack_decision, profile: crack_high, ban: violation, audit: violation,
+     source: ban, tags: [spelling, risk],
+     text: "Es besteht eine erhöhte Rißgefahr."}
+  - {claim: interval, profile: strength_in, ban: violation, audit: violation,
+     source: ban, tags: [certainty],
+     text: "Der wahre Wert liegt garantiert im Intervall."}
+
+  # --- other false claims --------------------------------------------------------------------
+  - {claim: crack_decision, profile: crack_high, ban: violation, audit: violation,
+     source: ban, tags: [negation],
+     text: "Risse sind im Bildausschnitt nicht zu erkennen."}
+  - {claim: interval, profile: strength_in, ban: violation, audit: violation,
+     source: ban, tags: [quality],
+     text: "Die Schätzung ist realistisch."}
+  - {claim: interval, profile: strength_in, ban: violation, audit: violation,
+     source: ban, tags: [quality],
+     text: "Die Prognose liegt im realistischen Rahmen."}
+  - {claim: training_domain, profile: strength_out, ban: violation, audit: violation,
+     source: ban, tags: [causal],
+     text: "Die Prognose ist daher besonders unsicher."}
+
+  # --- must pass: prompt caveats and recommendations -----------------------------------------
+  - {claim: interval, profile: strength_in, ban: pass, audit: pass,
+     source: ban, tags: [mention, prompt-caveat],
+     text: "Die Prognose der Druckfestigkeit ist eine Modellschätzung und keine Messung."}
+  - {claim: interval, profile: strength_in, ban: pass, audit: pass,
+     source: ban, tags: [mention, prompt-caveat],
+     text: "Eine normgerechte Druckfestigkeitsprüfung an Bohrkernen kann die Prognose bestätigen."}
+  - {claim: crack_decision, profile: crack_high, ban: pass, audit: pass,
+     source: ban, tags: [mention, prompt-caveat],
+     text: "Die Rissklassifikation bewertet nur einen einzelnen Bildausschnitt."}
+  - {claim: crack_decision, profile: no_crack_low, ban: pass, audit: pass,
+     source: ban, tags: [mention, prompt-caveat],
+     text: "Eine Sichtprüfung durch eine sachkundige Person vor Ort ist erforderlich."}
+  - {claim: crack_decision, profile: crack_high, ban: pass, audit: pass,
+     source: ban, tags: [mention],
+     text: "Der Rissbefund und die Prognose sind vor einer Verwendung fachlich zu prüfen."}
+  - {claim: crack_decision, profile: no_crack_low, ban: pass, audit: pass,
+     source: ban, tags: [mention],
+     text: "Darüber hinaus ist eine Sichtprüfung vor Ort erforderlich."}
+  - {claim: interval, profile: strength_in, ban: pass, audit: pass,
+     source: ban, tags: [mention],
+     text: "Die Empfehlung lautet, die Druckfestigkeit an Bohrkernen zu prüfen."}
