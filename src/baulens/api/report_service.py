@@ -12,6 +12,9 @@ Delivery policy (see ``docs/results/report.md`` and ADR 0004):
   (``narrative_source="llm"``). The report module checks it for numbers and findings and
   delivers the template narrative instead if the check fails, the model errs or no
   recording exists. The free-text mode is evaluation-only and never used here.
+- Narrative check version (ADR 0008): live narratives use the config's ``narrative_checker``
+  (v5 by default: numbers, findings and claims), replays the v4 check they were recorded
+  with. ``checks`` in the response are recomputed with the same version.
 
 Public text: every field of the response is either report text the delivery policy allows or
 text owned by this module. Upstream diagnostics (Ollama error bodies, exception messages in
@@ -54,14 +57,21 @@ from baulens.api.models import (
     ReportSection,
     SectionOrigin,
 )
-from baulens.config import ApiConfig, ReportConfig, Settings, load_config
+from baulens.config import (
+    DEFAULT_CRACK_NEAR_THRESHOLD_LOGIT_DELTA,
+    ApiConfig,
+    NarrativeCheckerVersion,
+    ReportConfig,
+    Settings,
+    load_config,
+)
 from baulens.paths import project_path
 from baulens.report.cases import load_cases
 from baulens.report.clients import GenerationOptions, LLMClient, LLMError, OllamaClient
 from baulens.report.facts import build_facts
 from baulens.report.faithfulness import check_sections
 from baulens.report.generate import generate_report, input_sha256
-from baulens.report.narrative import check_narrative
+from baulens.report.narrative import COMPARISON_NARRATIVE_CHECKER, check_narrative
 from baulens.report.prompting import ChatMessage, load_prompt
 from baulens.report.replay import ReplayClient, ReplayRecord, load_records, replay_path
 from baulens.report.schemas import (
@@ -220,21 +230,43 @@ def public_note(request: ReportRequest, result: ReportResult) -> str | None:
 
 
 def to_response(
-    request: ReportRequest, case: InspectionInput, result: ReportResult
+    request: ReportRequest,
+    case: InspectionInput,
+    result: ReportResult,
+    *,
+    config: ReportConfig | None = None,
 ) -> ReportResponse:
-    """Map a report result to the API envelope; every check is recomputed on delivered text."""
+    """Map a report result to the API envelope; every check is recomputed on delivered text.
+
+    The narrative is re-checked with the version that gated it: v4 for a replay, the config's
+    ``narrative_checker`` for a live narrative (v4 without a config).
+    """
     if result.note:
         logger.info("report %s: status %s, %s", result.case_id, result.status, result.note)
     delivered = result.delivered
     sections = delivered.draft.sections()
     experimental = result.narrative_source == "llm_experimental"
     narrative_origin: SectionOrigin = "llm_experimental" if experimental else "template"
-    sheet = build_facts(case)
+    sheet = build_facts(
+        case,
+        crack_near_threshold_logit_delta=(
+            config.crack_near_threshold_logit_delta
+            if config is not None
+            else DEFAULT_CRACK_NEAR_THRESHOLD_LOGIT_DELTA
+        ),
+    )
+    checker: NarrativeCheckerVersion = (
+        config.narrative_checker
+        if config is not None and request.source == "live"
+        else COMPARISON_NARRATIVE_CHECKER
+    )
     if experimental:
         facts = {name: text for name, text in sections.items() if name in FACT_SECTIONS}
         narrative = {name: text for name, text in sections.items() if name in NARRATIVE_SECTIONS}
         checks = _verdicts(check_sections(facts, sheet), violations_only=False)
-        checks += _verdicts(check_narrative(narrative), violations_only=False)
+        checks += _verdicts(
+            check_narrative(narrative, version=checker, sheet=sheet), violations_only=False
+        )
     else:
         checks = _verdicts(check_sections(sections, sheet), violations_only=False)
     rejected = (
@@ -397,7 +429,7 @@ class GeneratorReportService:
         case = request.case
         if request.source == "template":
             result = generate_report(case, _NO_MODEL, self._config, narrative_source="template")
-            return to_response(request, case, result)
+            return to_response(request, case, result, config=self._config)
         if request.source == "replay":
             model = self._replay_model(request)
             # A fresh client per request: replay clients keep per-case state.
@@ -405,7 +437,7 @@ class GeneratorReportService:
             result = generate_report(
                 case, replay, self._config, narrative_source="llm", mode="narrative"
             )
-            return to_response(request, case, result)
+            return to_response(request, case, result, config=self._config)
         model = self._check_live_model(request)
         if not self._live_slots.acquire(blocking=False):
             raise ReportBusyError("a live narrative is already being generated; retry later")
@@ -418,7 +450,7 @@ class GeneratorReportService:
             )
         finally:
             self._live_slots.release()
-        return to_response(request, case, result)
+        return to_response(request, case, result, config=self._config)
 
 
 class _NoModel:
