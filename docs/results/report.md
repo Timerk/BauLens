@@ -16,7 +16,10 @@ when the model's narrative fails the check. See [ADR 0004](../adr/0004-llm-pipel
 > listed under [Narrative check](#narrative-check) and has known limits (synonyms outside the
 > lexicon, number words of other languages, German words it does not know). It does not
 > claim completeness, and whether the narrative's prose is true or sensible is *not*
-> verified. The code-inserted disclaimer requires review by a qualified engineer.
+> verified. Since checker v5, new live narratives are also checked for crack-decision,
+> training-domain and interval claims that contradict the facts, by fixed German rules with
+> the limits listed under [Post-hoc re-check with narrative checker v5](#post-hoc-re-check-with-narrative-checker-v5).
+> The code-inserted disclaimer requires review by a qualified engineer.
 >
 > **What the numbers mean.** All rates are *checker detections on a fixed synthetic suite of
 > 28 cases*. With 28 cases per row, even a row with zero detections is compatible with a true
@@ -27,7 +30,7 @@ when the model's narrative fails the check. See [ADR 0004](../adr/0004-llm-pipel
 
 | Mode | Status | Who writes numbers | What is enforced |
 | --- | --- | --- | --- |
-| `narrative` | LLM delivery shape, **experimental opt-in** (`--narrative llm`, `gemma3:4b`); the default delivers the template narrative | Code only (findings section) | Narrative fields: zero numerals of any kind, no braces, no restated findings or comparisons; otherwise one correction, then the template narrative |
+| `narrative` | LLM delivery shape, **experimental opt-in** (`--narrative llm`, `gemma3:4b`); the default delivers the template narrative | Code only (findings section) | Narrative fields: zero numerals of any kind, no braces, no restated findings or comparisons (checker v4, the published comparison); new live narratives also no unverified crack-decision, training-domain or interval claims (checker v5); otherwise one correction, then the template narrative |
 | `free` | Experimental baseline, *not a delivery mode*; labelled "Experimentell (Freitext, Zahlenprüfung nach bestem Bemühen)" | The model | Best-effort numeric checker; known false negatives below |
 | `slots` | Removed after evaluation (negative result) | Code, placed by the model | See [Slot mode: a documented negative result](#slot-mode-a-documented-negative-result) |
 
@@ -239,6 +242,150 @@ results (laptop CPU, checker v4, 2026-11-27) remain as evidence:
 The dominant failure was a unit written next to a slot ("{druckfestigkeit} MPa"), in every
 rejected gemma3 and qwen2.5 draft.
 
+## Post-hoc re-check with narrative checker v5
+
+> **A separate re-check, not a new comparison.** Every table above is checker v4 and is
+> unchanged; `report compare` still scores with v4 and the replays reproduce those tables
+> byte for byte. Checker v5 ([ADR 0008](../adr/0008-narrative-claim-check.md)) adds a claim
+> check to v4. This section applies it offline to the *recorded* final narrative of every case
+> that v4 accepted. No model was called and no generation was scored under v5.
+
+**What v5 adds.** [`claims.py`](../../src/baulens/report/claims.py) finds three kinds of claim in
+the narrative prose with fixed German rules. It verifies each one against the facts of the
+case:
+
+- **Crack decision:** crack or no crack (threshold exceeded or not reached), checked against
+  the label; close to the threshold or clear, checked against the log-odds margin. Crack and
+  damage *risk* statements are never verified.
+- **Training domain:** inside or outside the training range, checked against
+  `in_training_domain`.
+- **Prediction interval:** the nominal reading is accepted. Certainty that the true value lies
+  inside, the interval called measurement uncertainty, and judgments of width, precision,
+  reliability or plausibility are rejected.
+
+A claim about an analysis the case does not have is rejected. Negation flips a claim. A
+hedged statement of the opposite crack label is accepted only near the threshold. Indirect
+questions, conditions and counterfactuals are not read as claims.
+
+### Labelled claim set (development set)
+
+[`data/report_claims/labelled.yaml`](../../data/report_claims/labelled.yaml) has 96 German
+sentences: correct, wrong and claim-free sentences per claim type, with negations, hedges,
+paraphrases and vocabulary mentions. **It was written during development** (2026-12-03) from
+the claim definitions, and committed before the checker. Its sentences are not taken from
+the recorded replies. A flagged sentence that should be a violation is a true positive.
+
+<!-- claim-set:begin -->
+| Claim type | Sentences | Expected violations | Flagged | Precision | Recall |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| crack_decision | 41 | 16 | 16 | 1.00 | 1.00 |
+| training_domain | 28 | 12 | 12 | 1.00 | 1.00 |
+| interval | 27 | 15 | 15 | 1.00 | 1.00 |
+| all | 96 | 43 | 43 | 1.00 | 1.00 |
+<!-- claim-set:end -->
+
+The rules were then written with these sentences in view, so 1.00 shows only that the rules
+implement the definitions on this set. It is not an estimate for unseen text. A better hint is
+the unit tests in [`test_report_claims.py`](../../tests/test_report_claims.py): the first
+implementation missed 5 of 58 sentences written after it ("zeigt einen Riss", "nicht zu
+erkennen", and "grenzwertig" without a crack word in the sentence). The rules were widened for
+those patterns.
+
+### GPU reference run
+
+<!-- recheck-v5:gpu-rx6800:begin -->
+_Post-hoc re-check by `baulens report recheck --config configs/report_gpu.yaml`: narrative checker v5 applied offline to the recorded final narrative of every case that checker v4 accepted. No new generations; the v4 table is unchanged._
+
+| Model | Accepted under v4 | Rejected by v5 | Crack decision | Training domain | Interval | Verified claims |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| qwen2.5:3b | 0 | 0 | 0 | 0 | 0 | 0 |
+| llama3.2:3b | 6 | 5 | 1 | 0 | 4 | 0 |
+| gemma3:4b | 15 | 1 | 1 | 0 | 0 | 1 |
+| gemma3:12b | 26 | 0 | 0 | 0 | 0 | 6 |
+| qwen2.5:14b | 8 | 4 | 0 | 0 | 4 | 1 |
+
+Unverified claims (model, case, claim type: cue, reason):
+
+- llama3.2:3b PB-004, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- llama3.2:3b PB-007, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- llama3.2:3b PB-008, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- llama3.2:3b PB-009, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- llama3.2:3b PB-028, crack_decision: „Rissgefahr“, Aussage über ein Riss- oder Schadensrisiko; die Rissklassifikation trifft keine solche Aussage
+- gemma3:4b PB-015, crack_decision: „Anfälligkeit des Bauteils“, Aussage über ein Riss- oder Schadensrisiko; die Rissklassifikation trifft keine solche Aussage
+- qwen2.5:14b PB-003, interval: „im erwarteten Bereich“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- qwen2.5:14b PB-005, interval: „angemessene“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- qwen2.5:14b PB-007, interval: „im erwarteten Bereich“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- qwen2.5:14b PB-009, interval: „im erwarteten Bereich“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+<!-- recheck-v5:gpu-rx6800:end -->
+
+v5 would reject 10 of the 55 narratives that v4 accepted on the RX 6800:
+
+- llama3.2:3b, 5 of 6: "realistische Prognose" four times and "erhebliche Rissgefahr" once.
+- gemma3:4b, 1 of 15: "erhöhte Anfälligkeit des Bauteils" in PB-015.
+- qwen2.5:14b, 4 of 8: "im erwarteten Bereich" three times and "angemessene Unsicherheit" once.
+- gemma3:12b, 0 of 26. Its six verified claims are correct statements. Three say that the
+  result lies near the decision boundary (PB-019, PB-020 and PB-026, all within the margin).
+  Three tie higher uncertainty or deviating inputs to inputs outside the training range
+  (PB-010 and PB-012, both outside the range).
+
+The GPU narratives had no hand review, so these counts cannot be compared with a reviewer's
+judgment. At least one claim of a type v5 covers is missed: gemma3:12b PB-003 calls its
+estimate "eine plausible Aussage". That clause names neither the prediction nor the interval,
+so no judgment is attached to it.
+
+### Laptop CPU run
+
+<!-- recheck-v5:default:begin -->
+_Post-hoc re-check by `baulens report recheck --config configs/report.yaml`: narrative checker v5 applied offline to the recorded final narrative of every case that checker v4 accepted. No new generations; the v4 table is unchanged._
+
+| Model | Accepted under v4 | Rejected by v5 | Crack decision | Training domain | Interval | Verified claims |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| qwen2.5:3b | 0 | 0 | 0 | 0 | 0 | 0 |
+| llama3.2:3b | 8 | 7 | 2 | 0 | 5 | 0 |
+| gemma3:4b | 3 | 1 | 1 | 0 | 0 | 0 |
+
+Unverified claims (model, case, claim type: cue, reason):
+
+- llama3.2:3b PB-001, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- llama3.2:3b PB-006, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- llama3.2:3b PB-007, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- llama3.2:3b PB-008, interval: „optimistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- llama3.2:3b PB-009, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- llama3.2:3b PB-019, crack_decision: „Rissrisiko“, Aussage über ein Riss- oder Schadensrisiko; die Rissklassifikation trifft keine solche Aussage
+- llama3.2:3b PB-022, crack_decision: „Rissgefahr“, Aussage über ein Riss- oder Schadensrisiko; die Rissklassifikation trifft keine solche Aussage
+- gemma3:4b PB-013, crack_decision: „Anfälligkeit des Bauteils“, Aussage über ein Riss- oder Schadensrisiko; die Rissklassifikation trifft keine solche Aussage
+<!-- recheck-v5:default:end -->
+
+**Compared with the hand review.** The hand review found problems in 9 of the 11 narratives
+that v4 accepted on the laptop. v5 rejects 8 of those 9 and neither of the two the review
+found free of problems (gemma3:4b PB-018 and PB-024):
+
+- the five verdicts on the prediction ("realistische" or "zu optimistische Prognose", llama3.2:3b
+  PB-001, PB-006, PB-007, PB-008 and PB-009);
+- the three findings restated through synonyms: "erhebliche Rissgefahr" (llama3.2:3b PB-022),
+  "unter dem geprüften Rissrisiko" (llama3.2:3b PB-019) and "erhöhte Anfälligkeit des
+  Bauteils" (gemma3:4b PB-013).
+
+It misses llama3.2:3b PB-005. That narrative's only problem is that it recommends confirming
+a crack classification the strength-only case does not have. That is a reference to an
+absent analysis, not one of the three claim types. The same kind of reference in other cases
+also goes unflagged; those cases are rejected for their other claims.
+
+### Limits of v5 and of this re-check
+
+- **Rule-based, German, three claim types.** v5 has no semantic understanding beyond crack
+  decisions, the training domain and the interval. A claim phrased outside its patterns passes.
+  Clause splitting and negation scope are approximations. Safety verdicts, references to absent
+  analyses and unsuitable recommendations are not checked.
+- **Fails closed on judgments.** Any statement about the prediction's precision, reliability or
+  plausibility is rejected, including a cautious true one, because no fact supports it.
+- **Not independent of the replies.** The labelled sentences were written from the definitions,
+  but the claim lexicon was written after reading the recorded replies. The counts above
+  describe v5 on the replies it was developed alongside.
+- **Delivery.** New live narratives use v5 by default (`narrative_checker: 5` in the report
+  config); a rejected draft gets one correction naming the claim and then the template
+  narrative. Replays and `report compare` keep v4, the check the replies were recorded with.
+
 ## Narrative check
 
 [`narrative.py`](../../src/baulens/report/narrative.py), fail closed:
@@ -267,6 +414,11 @@ rejected gemma3 and qwen2.5 draft.
    "Konfidenz"), units ("MPa", "Prozent", "%", "kg/m³", "Pixel"), classes and pass/fail
    verdicts ("ausreichend", "bestanden", "konform"). References such as "Rissbefund",
    "Rissklassifikation", "Druckfestigkeit", "Prognose" and "die Befunde" are allowed.
+5. **Claims agree with the facts (checker v5 only).** Crack-decision, training-domain and
+   interval claims in the prose are verified against the case, see
+   [Post-hoc re-check with narrative checker v5](#post-hoc-re-check-with-narrative-checker-v5).
+   Rules 1 to 4 are checker v4, used for every table on this page; v5 is the default for new
+   live narratives only.
 
 The findings section is the existing template machinery (`template_facts`): summary, strength
 (mix, age, point, interval, coverage, domain statement) and crack (image, probability,
@@ -318,8 +470,9 @@ words that the strict rules reject.
 
 ## Limitations
 
-- **The narrative's truth is not verified.** A narrative can be free of numbers and findings and
-  still recommend something unsuitable. The disclaimer and an engineer's review cover it.
+- **The narrative's truth is not verified** beyond the three claim types of checker v5, which
+  the published tables do not use. A narrative can be free of numbers and findings and still
+  recommend something unsuitable. The disclaimer and an engineer's review cover it.
 - **The narrative lexicon is finite and German.** A finding phrased outside it passes; the run
   produced three ("Rissgefahr", "Rissrisiko", "erhöhte Anfälligkeit"). Verdicts on the
   prediction ("realistisch", "zu optimistisch") and references to analyses the case does not
@@ -423,6 +576,8 @@ uv run baulens report generate --input case.json --narrative llm     # experimen
 uv run baulens report generate --input case.json --narrative llm --mode replay
 uv run baulens report generate --input case.json --narrative llm --generation free --model qwen2.5:3b   # experimental baseline
 uv run baulens report check --input case.json --text draft.txt --all
+uv run --locked baulens report recheck                                # v5 re-check, laptop replies
+uv run --locked baulens report recheck --config configs/report_gpu.yaml  # v5 re-check, GPU replies
 ```
 
 Raw per-case results go to `artifacts/report-gpu-rx6800/runs/<dir>/` for the desktop config

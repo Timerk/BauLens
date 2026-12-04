@@ -162,7 +162,10 @@ how the two smaller models answered unanswerable questions. The
   representative data.
 - **Scope of narrative checks.** In the recorded run, three restated findings passed the
   German lexicon because they used synonyms outside it. Passing the check gives no assurance that the prose is true or its recommendations
-  are suitable. The free-text baseline has known false negatives and is unavailable through
+  are suitable. Checker v5 ([ADR 0008](docs/adr/0008-narrative-claim-check.md)), the default for
+  new live narratives, also rejects crack-decision, training-domain and interval claims the facts
+  do not support; a post-hoc re-check of the recorded laptop narratives rejects 8 of the 11 that
+  v4 accepted. It is rule-based and covers only these three claim types. The free-text baseline has known false negatives and is unavailable through
   the API. The local-model evaluation used synthetic cases on a laptop CPU.
 - **Monitoring data.** The sensor module sees one tower, one year and 10-minute statistics, not
   raw signals or weather data. Its few damage episodes are contiguous, so its intervals are

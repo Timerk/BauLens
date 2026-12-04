@@ -403,6 +403,13 @@ def report_generate(
         return
     if result.source != "template" and chosen == "free":
         _say(console, "EXPERIMENTELL: Freitext-Modus, Zahlenprüfung nach bestem Bemühen.")
+    elif result.source == "live" and config.narrative_checker == 5:
+        _say(
+            console,
+            "EXPERIMENTELL: Sprachmodell-Bewertung, geprüft auf Zahlen, Befunde und Aussagen "
+            "zu Rissbefund, Trainingsbereich und Prognoseintervall (Prüfung v5); "
+            "Wahrheitsgehalt sonst nicht geprüft.",
+        )
     elif result.source != "template":
         _say(
             console,
@@ -527,6 +534,46 @@ def report_compare(
     )
     _say(console, metrics_table(run.metrics))
     _say(console, f"results: {run.run_dir}")
+
+
+@report_app.command("recheck")
+def report_recheck(
+    config_path: ReportConfigOption = Path("configs/report.yaml"),
+    update_docs: Annotated[
+        bool,
+        typer.Option("--docs/--no-docs", help="Write the re-check section of the results page."),
+    ] = True,
+) -> None:
+    """Re-check the recorded accepted narratives with narrative checker v5 (offline)."""
+    from baulens.report.recheck import (
+        claim_set_block,
+        recheck_block,
+        recheck_marker,
+        recheck_recorded,
+        render_blocks,
+    )
+
+    config = load_config(config_path, ReportConfig)
+    cases = load_cases(project_path(config.cases_path))
+    block = recheck_block(recheck_recorded(config, cases), config_path)
+    console = Console()
+    _say(console, block)
+    if not update_docs or config.results_doc is None:
+        return
+    path = project_path(config.results_doc)
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    marker = recheck_marker(config)
+    rendered = render_blocks(text, {marker: block, "claim-set": claim_set_block()})
+    if rendered is None:
+        typer.echo(
+            f"{config.results_doc} needs exactly one <!-- {marker}:begin/end --> and one "
+            "<!-- claim-set:begin/end --> block.",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    if rendered != text:
+        path.write_bytes(rendered.encode("utf-8"))
+    _say(console, f"updated {config.results_doc}")
 
 
 @report_app.command("make-cases")
