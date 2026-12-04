@@ -2,9 +2,16 @@
 
 The published comparison is scored with checker v4. This module replays each model's recorded
 narrative replies exactly as the comparison does (v4, so the recorded correction paths are
-followed), takes the final narrative of every case v4 *accepted* and runs the v5 check on it.
-No model is called and no v4 number changes; the result is a separately labelled section of
-``docs/results/report.md``.
+followed) and takes the final narrative of every case v4 *accepted*. On it, it runs
+
+- the live check of checker v5 (v4 plus the claim ban), which says whether the narrative
+  would have been delivered under v5, and
+- the claim audit, which verifies each claim against the facts of the case and so says
+  how many of the banned claims were actually wrong.
+
+No model is called and no v4 number changes. The result is a separately labelled section of
+``docs/results/report.md``; it is published only for the configuration, cases and replies of
+the published run (:func:`publication_mismatch`).
 """
 
 import re
@@ -16,12 +23,25 @@ from pydantic import BaseModel, ConfigDict
 from baulens.config import ReportConfig
 from baulens.paths import project_path
 from baulens.report.claims import CLAIM_TYPES, ClaimType
+from baulens.report.compare import (
+    RECORDING_MANIFEST,
+    RecordedComparison,
+    _input_digests,
+    _reply_digests,
+)
 from baulens.report.facts import build_facts
 from baulens.report.generate import generate_report
-from baulens.report.labelled import claim_set_summary, evaluate_claim_set
+from baulens.report.labelled import (
+    CLAIM_SEMANTICS,
+    claim_set_summary,
+    evaluate_claim_set,
+    load_claim_set,
+)
+from baulens.report.metrics import TEMPLATE_ROW
 from baulens.report.narrative import (
     COMPARISON_NARRATIVE_CHECKER,
     LATEST_NARRATIVE_CHECKER,
+    audit_claim_text,
     check_narrative,
 )
 from baulens.report.replay import ReplayClient
@@ -29,10 +49,23 @@ from baulens.report.schemas import NARRATIVE_SECTIONS
 from baulens.schemas import InspectionInput
 
 CLAIM_SET_PATH = Path("data/report_claims/labelled.yaml")
+REVIEW_SET_PATH = Path("data/report_claims/review_round1.yaml")
 _CLAIM_TYPE: dict[str, ClaimType] = {name: name for name in CLAIM_TYPES}
 
 
-class RecheckFinding(BaseModel):
+class BanHit(BaseModel):
+    """The cues the claim ban finds in one accepted v4 narrative."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    model: str
+    case_id: str
+    cues: list[tuple[ClaimType, str]]
+
+
+class AuditFinding(BaseModel):
+    """A claim the audit could not verify against the facts of the case."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     model: str
@@ -51,29 +84,34 @@ class RecheckRow(BaseModel):
     replay_misses: int
     accepted_v4: int
     rejected_v5: list[str]
-    """Case ids of accepted v4 narratives that v5 rejects."""
+    """Case ids of accepted v4 narratives that checker v5 (the ban) rejects."""
     rejected_by_type: dict[ClaimType, int]
-    """Cases with at least one unverified claim of the type (a case can count for several)."""
-    verified_claims: int
-    """Claims in the accepted narratives that v5 verified against the facts."""
+    """Cases with at least one banned claim of the type (a case can count for several)."""
+    audit_unverified: list[str]
+    """Case ids with at least one claim the audit could not verify."""
+    audit_verified: int
+    """Claims the audit verified against the facts."""
 
 
 class Recheck(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     rows: list[RecheckRow]
-    findings: list[RecheckFinding]
+    ban_hits: list[BanHit]
+    audit_findings: list[AuditFinding]
 
 
 def recheck_recorded(config: ReportConfig, cases: Sequence[InspectionInput]) -> Recheck:
-    """Re-check every accepted recorded narrative of ``config``'s models with checker v5."""
+    """Re-check every accepted recorded narrative of ``config``'s models (ban and audit)."""
     directory = project_path(config.replay_dir)
     rows: list[RecheckRow] = []
-    findings: list[RecheckFinding] = []
+    hits: list[BanHit] = []
+    findings: list[AuditFinding] = []
     for model in config.models:
         client = ReplayClient.from_directory(directory, model)
         accepted = misses = verified = 0
         rejected: list[str] = []
+        unverified_cases: list[str] = []
         by_type = dict.fromkeys(CLAIM_TYPES, 0)
         for case in cases:
             result = generate_report(
@@ -90,20 +128,36 @@ def recheck_recorded(config: ReportConfig, cases: Sequence[InspectionInput]) -> 
             sections = result.candidate.draft.sections()
             narrative = {name: sections[name] for name in NARRATIVE_SECTIONS if name in sections}
             accepted += 1
+            banned = [
+                check
+                for check in check_narrative(narrative, version=LATEST_NARRATIVE_CHECKER).checks
+                if check.kind == "claim"
+            ]
+            if banned:
+                rejected.append(case.case_id)
+                for claim_type in {_CLAIM_TYPE[check.value or ""] for check in banned}:
+                    by_type[claim_type] += 1
+                hits.append(
+                    BanHit(
+                        model=model,
+                        case_id=case.case_id,
+                        cues=[(_CLAIM_TYPE[check.value or ""], check.text) for check in banned],
+                    )
+                )
             sheet = build_facts(
                 case, crack_near_threshold_logit_delta=config.crack_near_threshold_logit_delta
             )
-            checked = check_narrative(narrative, version=LATEST_NARRATIVE_CHECKER, sheet=sheet)
-            claims = [check for check in checked.checks if check.kind == "claim"]
-            verified += sum(check.status == "ok" for check in claims)
-            unverified = [check for check in claims if check.status != "ok"]
-            if not unverified:
-                continue
-            rejected.append(case.case_id)
-            for claim_type in {_CLAIM_TYPE[check.value or ""] for check in unverified}:
-                by_type[claim_type] += 1
+            audited = [
+                check
+                for name, text in narrative.items()
+                for check in audit_claim_text(text, sheet, section=name).checks
+            ]
+            verified += sum(check.status == "ok" for check in audited)
+            wrong = [check for check in audited if check.status != "ok"]
+            if wrong:
+                unverified_cases.append(case.case_id)
             findings += [
-                RecheckFinding(
+                AuditFinding(
                     model=model,
                     case_id=case.case_id,
                     claim=_CLAIM_TYPE[check.value or ""],
@@ -111,7 +165,7 @@ def recheck_recorded(config: ReportConfig, cases: Sequence[InspectionInput]) -> 
                     text=check.text,
                     reason=check.reason,
                 )
-                for check in unverified
+                for check in wrong
             ]
         rows.append(
             RecheckRow(
@@ -121,44 +175,71 @@ def recheck_recorded(config: ReportConfig, cases: Sequence[InspectionInput]) -> 
                 accepted_v4=accepted,
                 rejected_v5=rejected,
                 rejected_by_type=by_type,
-                verified_claims=verified,
+                audit_unverified=unverified_cases,
+                audit_verified=verified,
             )
         )
-    return Recheck(rows=rows, findings=findings)
+    return Recheck(rows=rows, ban_hits=hits, audit_findings=findings)
 
 
 def recheck_block(recheck: Recheck, config_path: Path) -> str:
     """The Markdown block for the results page."""
     config_name = config_path.as_posix()
     lines = [
-        f"_Post-hoc re-check by `baulens report recheck --config {config_name}`: narrative "
-        "checker v5 applied offline to the recorded final narrative of every case that "
-        "checker v4 accepted. No new generations; the v4 table is unchanged._",
+        f"_Post-hoc re-check by `baulens report recheck --config {config_name}`: checker v5 "
+        "(v4 plus the claim ban) and the claim audit, applied offline to the recorded final "
+        "narrative of every case that checker v4 accepted. No new generations; the v4 table "
+        "is unchanged._",
         "",
         "| Model | Accepted under v4 | Rejected by v5 | Crack decision | Training domain | "
-        "Interval | Verified claims |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "Interval | Audit: cases with an unverified claim | Audit: verified claims |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for row in recheck.rows:
         counts = " | ".join(str(row.rejected_by_type[claim]) for claim in CLAIM_TYPES)
         lines.append(
             f"| {row.model} | {row.accepted_v4} | {len(row.rejected_v5)} | {counts} | "
-            f"{row.verified_claims} |"
+            f"{len(row.audit_unverified)} | {row.audit_verified} |"
         )
     misses = sum(row.replay_misses for row in recheck.rows)
     if misses:
         lines += ["", f"Replay misses: {misses} (excluded)."]
-    if recheck.findings:
-        lines += ["", "Unverified claims (model, case, claim type: cue, reason):", ""]
+    if recheck.ban_hits:
+        lines += ["", "Banned cues (model, case: cue and claim type):", ""]
         lines += [
-            f"- {f.model} {f.case_id}, {f.claim}: „{f.text}“, {f.reason}" for f in recheck.findings
+            f"- {hit.model} {hit.case_id}: "
+            + ", ".join(f"„{text}“ ({claim})" for claim, text in dict.fromkeys(hit.cues))
+            for hit in recheck.ban_hits
+        ]
+    if recheck.audit_findings:
+        lines += ["", "Audit, claims not verified (model, case, claim type: cue, reason):", ""]
+        lines += [
+            f"- {f.model} {f.case_id}, {f.claim}: „{f.text}“, {f.reason}"
+            for f in recheck.audit_findings
         ]
     return "\n".join(lines) + "\n"
 
 
 def claim_set_block() -> str:
-    rows = evaluate_claim_set(project_path(CLAIM_SET_PATH))
-    return claim_set_summary(rows)
+    """Precision and recall of the ban, the live gate and the audit on both labelled sets."""
+    parts = []
+    for path, title in (
+        (
+            CLAIM_SET_PATH,
+            "written from the claim definitions during development, before the first checker",
+        ),
+        (
+            REVIEW_SET_PATH,
+            "a code review's adversarial probes plus sentences for the ban semantics, written "
+            "before the rework",
+        ),
+    ):
+        full = project_path(path)
+        results = {semantics: evaluate_claim_set(full, semantics) for semantics in CLAIM_SEMANTICS}
+        count = len(load_claim_set(full).sentences)
+        parts.append(f"`{path.as_posix()}` ({count} sentences; {title}):\n")
+        parts.append(claim_set_summary(results))
+    return "\n".join(parts)
 
 
 def render_blocks(text: str, blocks: dict[str, str]) -> str | None:
@@ -176,3 +257,31 @@ def render_blocks(text: str, blocks: dict[str, str]) -> str | None:
 
 def recheck_marker(config: ReportConfig) -> str:
     return f"recheck-v5:{config.results_section or 'default'}"
+
+
+def publication_mismatch(config: ReportConfig, cases: Sequence[InspectionInput]) -> str | None:
+    """Why a re-check of ``config`` must not go on the results page, or None if it may.
+
+    The page's re-check section belongs to the published run: the models, cases and recorded
+    replies must be the ones its ``comparison.json`` records.
+    """
+    path = project_path(config.replay_dir) / RECORDING_MANIFEST
+    if not path.is_file():
+        return f"no published run ({path.name} missing in {config.replay_dir.as_posix()})"
+    recorded = RecordedComparison.model_validate_json(path.read_bytes())
+    published = list(
+        dict.fromkeys(row.model for row in recorded.metrics if row.model != TEMPLATE_ROW)
+    )
+    if list(config.models) != published:
+        return f"models {list(config.models)} differ from the published run {published}"
+    if recorded.inputs != _input_digests(cases):
+        return "the cases differ from the published run"
+    if recorded.reply_digests != _reply_digests(config):
+        return "the recorded replies differ from the published run"
+    return None
+
+
+def scratch_path(config: ReportConfig) -> Path:
+    """Where a re-check that may not be published is written instead."""
+    name = recheck_marker(config).replace(":", "-")
+    return project_path(config.artifacts_dir) / "recheck" / f"{name}.md"

@@ -29,12 +29,10 @@ from baulens.config import ApiConfig, ReportConfig, Settings, load_config
 from baulens.paths import project_path
 from baulens.report import FakeClient, LLMClient, LLMError, OllamaClient
 from baulens.report.clients import GenerationOptions
-from baulens.report.facts import build_facts
 from baulens.report.narrative import check_narrative
 from baulens.report.prompting import ChatMessage, load_prompt
 from baulens.report.replay import load_records, replay_path
 from baulens.report.schemas import LLMResponse, Source
-from baulens.schemas import InspectionInput
 
 MODEL = "gemma3:4b"
 REPORT_CONFIG = load_config(Path("configs/report.yaml"), ReportConfig)
@@ -58,9 +56,9 @@ def service(
     )
 
 
-def _passes_v5(case: InspectionInput, response: ReportResponse) -> bool:
+def _passes_v5(response: ReportResponse) -> bool:
     narrative = {s.name: s.text for s in response.sections if s.origin == "llm_experimental"}
-    return check_narrative(narrative, version=5, sheet=build_facts(case)).faithful
+    return check_narrative(narrative, version=5).faithful
 
 
 @pytest.fixture(scope="module")
@@ -75,7 +73,7 @@ def outcomes() -> dict[str, tuple[RecordedCase, ReportResponse]]:
             continue
         response = reports.generate(ReportRequest(case=recorded.case, source="replay", model=MODEL))
         outcome = response.narrative_check
-        if outcome == "passed" and not _passes_v5(recorded.case, response):
+        if outcome == "passed" and not _passes_v5(response):
             outcome = "passed_v4_only"
         found.setdefault(outcome, (recorded, response))
         if wanted <= set(found):

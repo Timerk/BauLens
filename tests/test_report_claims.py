@@ -1,31 +1,43 @@
-"""Narrative checker v5: claim check per claim type, labelled set, versions, delivery path."""
+"""Narrative checker v5: the live claim ban, the post-hoc claim audit, the labelled sets,
+versions, the delivery path and the published re-check."""
 
+import re
 import shutil
 from pathlib import Path
 
-import matplotlib
 import pytest
 from report_helpers import crack_case, narrative_reply, strength_case
 
 from baulens.config import ReportConfig, load_config
 from baulens.paths import project_path
 from baulens.report.cases import load_cases
-from baulens.report.claims import extract_claims
+from baulens.report.claims import audit_claims, extract_claims, find_banned
 from baulens.report.clients import FakeClient
 from baulens.report.compare import run_comparison
 from baulens.report.facts import build_facts
 from baulens.report.generate import generate_report, narrative_checker_for
 from baulens.report.labelled import evaluate_claim_set
 from baulens.report.narrative import (
-    check_claim_text,
-    check_narrative,
+    audit_claim_text,
+    ban_claim_text,
     check_narrative_text,
     checked_text,
 )
-from baulens.report.recheck import CLAIM_SET_PATH, claim_set_block, recheck_recorded
+from baulens.report.recheck import (
+    CLAIM_SET_PATH,
+    REVIEW_SET_PATH,
+    claim_set_block,
+    publication_mismatch,
+    recheck_recorded,
+)
 from baulens.report.replay import ReplayClient
 from baulens.report.schemas import NARRATIVE_SECTIONS
-from baulens.report.template import template_draft, template_narrative
+from baulens.report.template import (
+    EXTRAPOLATION_NOTE,
+    INTERVAL_NOTE,
+    template_draft,
+    template_narrative,
+)
 from baulens.schemas import InspectionInput
 
 CONFIG = load_config(Path("configs/report.yaml"), ReportConfig).model_copy(
@@ -41,12 +53,106 @@ INSIDE = strength_case()
 OUTSIDE = strength_case(in_training_domain=False)
 
 
-def outcome(text: str, case: InspectionInput) -> bool | None:
-    """None: no claim found; True: every claim verified; False: an unverified claim."""
-    checks = check_claim_text(text, build_facts(case)).checks
+def banned(text: str) -> set[str]:
+    """The claim types the live ban finds in ``text``."""
+    return {check.value or "" for check in ban_claim_text(text).checks}
+
+
+def audit(text: str, case: InspectionInput) -> bool | None:
+    """None: no claim found; True: every claim verified; False: a claim not verified."""
+    checks = audit_claim_text(text, build_facts(case)).checks
     if not checks:
         return None
     return all(check.status == "ok" for check in checks)
+
+
+# --- the live ban ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "types"),
+    [
+        # true or false, the model may not state the facts code renders
+        ("Die Klassifikation hat einen Riss erkannt.", {"crack_decision"}),
+        ("Die Entscheidungsschwelle wurde nicht überschritten.", {"crack_decision"}),
+        ("Der Rissbefund ist eindeutig.", {"crack_decision"}),
+        ("Es besteht eine erhöhte Rissgefahr.", {"crack_decision"}),
+        ("Die Eingaben liegen innerhalb des Trainingsbereichs.", {"training_domain"}),
+        ("Das Modell muss für diese Rezeptur nicht extrapolieren.", {"training_domain"}),
+        ("Die Prognose ist daher besonders unsicher.", {"training_domain"}),
+        ("Das Prognoseintervall hat eine nominelle Überdeckung.", {"interval"}),
+        ("Die Prognose der Druckfestigkeit ist realistisch.", {"interval"}),
+        ("Die Spanne gibt die Unsicherheit der Messung an.", {"interval"}),
+        # hedges, conditions and questions are banned too
+        ("Vermutlich liegt im Bildausschnitt ein Riss vor.", {"crack_decision"}),
+        (
+            "Falls die Entscheidungsschwelle überschritten wäre, ist eine Prüfung nötig.",
+            {"crack_decision"},
+        ),
+        ("Ob die Eingaben im Trainingsbereich liegen, zeigen die Befunde.", {"training_domain"}),
+        ("Liegt der wahre Wert sicher im Intervall?", {"interval"}),
+        # leading "wie" or "bei" exempts nothing
+        ("Wie zu erwarten liegt der Rissbefund über der Entscheidungsgrenze.", {"crack_decision"}),
+        ("Bei genauer Betrachtung ist die Zusammensetzung untypisch.", {"training_domain"}),
+        # every clause of a compound sentence counts
+        (
+            "Die Prognose ist eine Modellschätzung, und die Rissklassifikation ist eindeutig.",
+            {"crack_decision"},
+        ),
+        (
+            "Die Mischung liegt im üblichen Rahmen, das Intervall ist aber eng.",
+            {"training_domain", "interval"},
+        ),
+        # ß and umlauts spelled out
+        ("Die Bildauswertung zeigt einen Riß.", {"crack_decision"}),
+        ("Die Entscheidungsschwelle wurde ueberschritten.", {"crack_decision"}),
+        ("Die Eingaben liegen ausserhalb des Trainingsbereichs.", {"training_domain"}),
+        ("Das Intervall ist gross und die Schaetzung ungenau.", {"interval"}),
+        # the price of the ban: a harmless "klar" next to a crack word is rejected as well
+        ("Der Rissbefund lässt sich klar erläutern.", {"crack_decision"}),
+    ],
+)
+def test_the_ban_rejects_every_claim_cue(text: str, types: set[str]) -> None:
+    assert banned(text) == types
+    assert not check_narrative_text(text, version=5).faithful
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # the caveats the narrative prompt asks for, and plain recommendations
+        "Die Prognose der Druckfestigkeit ist eine Modellschätzung und keine Messung; eine "
+        "normgerechte Druckfestigkeitsprüfung an Probekörpern oder Bohrkernen kann sie bestätigen.",
+        "Die Rissklassifikation bewertet nur einen einzelnen Bildausschnitt; eine Sichtprüfung "
+        "durch eine sachkundige Person vor Ort ist erforderlich.",
+        "Der Rissbefund und die Prognose der Druckfestigkeit sind vor einer Verwendung fachlich "
+        "zu prüfen.",
+        "Darüber hinaus wird eine Prüfung an Bohrkernen empfohlen.",
+        "Die Befunde sind als Modellschätzung einzuordnen und fachlich zu prüfen.",
+    ],
+)
+def test_the_ban_lets_references_to_the_findings_pass(text: str) -> None:
+    assert banned(text) == set()
+    assert check_narrative_text(text, version=5).faithful
+
+
+def test_banned_cues_are_located_in_the_unfolded_text() -> None:
+    text = checked_text("Zur Einordnung: Die **Schwelle** ist klar überschritten. Ein Riß.")
+    claims = find_banned(text)
+    assert {claim.text for claim in claims} >= {"Schwelle", "klar", "überschritten", "Riß"}
+    assert all(text[claim.start : claim.end] == claim.text for claim in claims)
+
+
+def test_v4_is_the_default_and_v5_adds_the_ban_only() -> None:
+    text = "Die 3 Befunde zeigen deutlich einen Riss. Die Sichtprüfung ist nötig."
+    v4 = check_narrative_text(text)
+    assert v4 == check_narrative_text(text, version=4)
+    v5 = check_narrative_text(text, version=5)
+    assert [c for c in v5.checks if c.kind != "claim"] == v4.checks
+    assert {c.value for c in v5.violations if c.kind == "claim"} == {"crack_decision"}
+
+
+# --- the post-hoc audit ----------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -56,14 +162,20 @@ def outcome(text: str, case: InspectionInput) -> bool | None:
         ("Die Schwelle ist klar überschritten.", NO_CRACK, False),
         ("Die Schwelle ist klar überschritten.", CRACK, True),
         ("Das Bild zeigt einen Riss.", CRACK, True),
-        ("Das Bild zeigt einen Riss.", NO_CRACK, False),
+        ("Das Bild zeigt einen Riß.", NO_CRACK, False),
         ("Die Aufnahme ist rissfrei.", NO_CRACK, True),
         ("Die Aufnahme ist rissfrei.", CRACK, False),
-        # negation
+        # negation within the claim's own phrase
         ("Die Entscheidungsschwelle wurde nicht überschritten.", CRACK, False),
         ("Die Entscheidungsschwelle wurde nicht überschritten.", NO_CRACK, True),
         ("Ein Riss ist auf dem Bild nicht zu erkennen und nicht festgestellt.", NO_CRACK, True),
         ("Es wurde kein Riss erkannt.", CRACK, False),
+        # a negator elsewhere in the clause does not flip the claim; it is not verifiable
+        (
+            "Der Befund liegt über der Entscheidungsgrenze bei nicht idealer Beleuchtung.",
+            CRACK,
+            False,
+        ),
         # near or clear
         ("Das Ergebnis ist grenzwertig.", NEAR_CRACK, True),
         ("Das Ergebnis ist grenzwertig.", CRACK, False),
@@ -81,15 +193,50 @@ def outcome(text: str, case: InspectionInput) -> bool | None:
         ("Es besteht eine erhöhte Rissgefahr.", CRACK, False),
         ("Das Bauteil ist gefährdet.", CRACK, False),
         ("Im Bildausschnitt wurde kein Riss erkannt.", INSIDE, False),
-        # vocabulary without a claim
+        # leading "wie" exempts nothing; "klar" for explaining is no claim
+        ("Wie zu erwarten liegt der Rissbefund über der Entscheidungsgrenze.", NO_CRACK, False),
+        ("Der Rissbefund lässt sich klar erläutern.", NO_CRACK, None),
+        # conditions and indirect questions assert nothing
         ("Ob Risse vorliegen, klärt eine Sichtprüfung.", CRACK, None),
         ("Falls die Schwelle überschritten wäre, wäre eine Prüfung nötig.", NO_CRACK, None),
         ("Die Rissklassifikation betrachtet nur einen Bildausschnitt.", CRACK, None),
         ("Der Riss sollte vor Ort vermessen werden.", CRACK, None),
     ],
 )
-def test_crack_decision_claims(text: str, case: InspectionInput, expected: bool | None) -> None:
-    assert outcome(text, case) is expected
+def test_audit_of_crack_decision_claims(
+    text: str, case: InspectionInput, expected: bool | None
+) -> None:
+    assert audit(text, case) is expected
+
+
+@pytest.mark.parametrize(
+    ("probability", "text", "expected"),
+    [
+        # "über" and "überschritten" are strict; "erreicht" is not
+        (0.5, "Die Risswahrscheinlichkeit liegt über der Entscheidungsgrenze.", False),
+        (0.5, "Die Entscheidungsschwelle wurde überschritten.", False),
+        (0.5, "Die Entscheidungsschwelle wurde erreicht.", True),
+        (0.5, "Die Risswahrscheinlichkeit liegt nicht über der Entscheidungsgrenze.", True),
+        (0.5, "Die Risswahrscheinlichkeit liegt unter der Entscheidungsschwelle.", False),
+        (0.49, "Die Entscheidungsschwelle wurde nicht erreicht.", True),
+        # "darunter"/"darüber" refer to the threshold named in the sentence
+        (
+            0.8,
+            "Die Risswahrscheinlichkeit liegt über der Entscheidungsgrenze und bleibt deutlich "
+            "darunter.",
+            False,
+        ),
+        (
+            0.2,
+            "Die Schwelle ist bekannt, die Risswahrscheinlichkeit liegt deutlich darunter.",
+            True,
+        ),
+    ],
+)
+def test_audit_compares_with_the_threshold_strictly(
+    probability: float, text: str, expected: bool
+) -> None:
+    assert audit(text, crack_case(probability)) is expected
 
 
 @pytest.mark.parametrize(
@@ -97,27 +244,44 @@ def test_crack_decision_claims(text: str, case: InspectionInput, expected: bool 
     [
         ("Die Eingaben liegen innerhalb des Trainingsbereichs.", INSIDE, True),
         ("Die Eingaben liegen innerhalb des Trainingsbereichs.", OUTSIDE, False),
+        ("Die Mischung liegt im üblichen Rahmen des Modells.", INSIDE, True),
         # negation
         ("Die Rezeptur liegt nicht außerhalb des Trainingsbereichs.", INSIDE, True),
-        ("Die Rezeptur liegt nicht außerhalb des Trainingsbereichs.", OUTSIDE, False),
+        ("Die Rezeptur liegt nicht ausserhalb des Trainingsbereichs.", OUTSIDE, False),
         ("Eine Extrapolation ist hier nicht nötig.", INSIDE, True),
         ("Eine Extrapolation ist hier nicht nötig.", OUTSIDE, False),
         ("Das Modell muss für diese Eingaben extrapolieren.", OUTSIDE, True),
+        # a negated or denying main clause makes the "dass" clause unverifiable
+        ("Es ist nicht so, dass die Mischung nicht untypisch ist.", INSIDE, False),
+        ("Es ist nicht so, dass die Mischung nicht untypisch ist.", OUTSIDE, False),
         # hedge: polarity is kept
         ("Möglicherweise weicht die Mischung von den Trainingsdaten ab.", OUTSIDE, True),
         ("Möglicherweise weicht die Mischung von den Trainingsdaten ab.", INSIDE, False),
-        # the template's own wording for inputs outside the training range
-        ("Die Prognose ist wegen der ungewöhnlichen Rezeptur besonders unsicher.", OUTSIDE, True),
-        ("Die Prognose ist wegen der ungewöhnlichen Rezeptur besonders unsicher.", INSIDE, False),
+        # explanations by the inputs are never verified, even outside the training range
+        ("Die Prognose ist wegen der ungewöhnlichen Rezeptur besonders unsicher.", OUTSIDE, False),
+        ("Die Abweichung von den Trainingsdaten erklärt die Unsicherheit.", OUTSIDE, False),
+        (
+            "Die Aussagekraft wird durch die Abweichung von den Trainingsdaten eingeschränkt.",
+            OUTSIDE,
+            False,
+        ),
         ("Die Eingaben liegen im Trainingsbereich.", CRACK, False),
-        # vocabulary without a claim
+        # "bei" exempts nothing; conditions and their main clause assert nothing
+        ("Bei Eingaben außerhalb des Trainingsbereichs extrapoliert ein Modell.", INSIDE, False),
+        ("Bei genauer Betrachtung ist die Zusammensetzung untypisch.", INSIDE, False),
+        (
+            "Wenn die Eingaben außerhalb des Trainingsbereichs liegen, extrapoliert das Modell.",
+            INSIDE,
+            None,
+        ),
         ("Ob die Eingaben im Trainingsbereich liegen, steht in den Befunden.", OUTSIDE, None),
         ("Die Prognose hängt von der Qualität der Trainingsdaten ab.", INSIDE, None),
-        ("Bei Eingaben außerhalb des Trainingsbereichs extrapoliert ein Modell.", INSIDE, None),
     ],
 )
-def test_training_domain_claims(text: str, case: InspectionInput, expected: bool | None) -> None:
-    assert outcome(text, case) is expected
+def test_audit_of_training_domain_claims(
+    text: str, case: InspectionInput, expected: bool | None
+) -> None:
+    assert audit(text, case) is expected
 
 
 @pytest.mark.parametrize(
@@ -125,10 +289,12 @@ def test_training_domain_claims(text: str, case: InspectionInput, expected: bool
     [
         ("Der tatsächliche Wert liegt garantiert im Prognoseintervall.", INSIDE, False),
         ("Das Prognoseintervall enthält den wahren Wert.", INSIDE, False),
-        # negation and hedge turn certainty into the nominal reading
+        # a modal verb weakens the containment reading, never an explicit guarantee
+        ("Das Prognoseintervall kann den wahren Wert enthalten.", INSIDE, True),
+        ("Die Schätzung kann den tatsächlichen Wert garantiert eingrenzen.", INSIDE, False),
+        # negated certainty is the nominal reading
         ("Das Intervall garantiert nicht, dass der tatsächliche Wert darin liegt.", INSIDE, True),
         ("Das Prognoseintervall enthält den wahren Wert nicht immer.", INSIDE, True),
-        ("Das Prognoseintervall kann den wahren Wert enthalten.", INSIDE, True),
         ("Die Überdeckung des Intervalls ist nominell.", INSIDE, True),
         # judgments and the measurement reading are never supported by the facts
         ("Das Prognoseintervall ist schmal.", INSIDE, False),
@@ -136,57 +302,84 @@ def test_training_domain_claims(text: str, case: InspectionInput, expected: bool
         ("Die Prognose ist realistisch.", INSIDE, False),
         ("Die Schätzung ist zuverlässig.", OUTSIDE, False),
         ("Das Prognoseintervall entspricht der Messunsicherheit.", INSIDE, False),
+        ("Die berichtete Spanne gibt die Unsicherheit der Messung an.", INSIDE, False),
         ("Das Prognoseintervall ist eng.", CRACK, False),
+        # "um … zu" exempts nothing
+        ("Um die Prognose zuverlässig zu prüfen, sind Bohrkerne nötig.", INSIDE, False),
         # vocabulary without a claim
         ("Der tatsächliche Wert kann außerhalb des Prognoseintervalls liegen.", INSIDE, None),
         ("Die Prognose ist eine Modellschätzung und keine Messung.", INSIDE, None),
-        ("Um die Prognose zuverlässig zu prüfen, sind Bohrkerne nötig.", INSIDE, None),
     ],
 )
-def test_interval_claims(text: str, case: InspectionInput, expected: bool | None) -> None:
-    assert outcome(text, case) is expected
+def test_audit_of_interval_claims(text: str, case: InspectionInput, expected: bool | None) -> None:
+    assert audit(text, case) is expected
 
 
-def test_claims_are_located_in_the_checked_text() -> None:
-    text = "Zur Einordnung: Die **Schwelle** ist klar überschritten."
-    shown = checked_text(text)
-    claims = extract_claims(shown)
+def test_the_usual_range_is_one_domain_claim_not_an_interval_judgement() -> None:
+    claims = extract_claims("Die Mischung liegt im üblichen Rahmen des Modells.")
+    assert [(claim.type, claim.kind) for claim in claims] == [("training_domain", "inside")]
+
+
+def test_audited_claims_are_located_in_the_unfolded_text() -> None:
+    text = checked_text(
+        "Zur Einordnung: Die **Schwelle** ist klar überschritten. Ein Riß liegt vor."
+    )
+    claims = extract_claims(text)
     assert {(c.type, c.kind) for c in claims} == {
-        ("crack_decision", "positive"),
+        ("crack_decision", "above"),
         ("crack_decision", "clear"),
+        ("crack_decision", "positive"),
     }
-    assert all(shown[c.start : c.end] == c.text for c in claims)
+    assert all(text[c.start : c.end] == c.text for c in claims)
 
 
-def test_the_labelled_set_gives_the_published_precision_and_recall() -> None:
-    rows = {row.claim: row for row in evaluate_claim_set(project_path(CLAIM_SET_PATH))}
-    assert rows["all"].sentences == 96
-    assert rows["all"].true_positives + len(rows["all"].false_negatives) == 43
-    for row in rows.values():
-        assert (row.precision, row.recall) == (1.0, 1.0), (row.false_positives, row.false_negatives)
+@pytest.mark.parametrize("case", load_cases(project_path(CONFIG.cases_path)), ids=str)
+@pytest.mark.parametrize("claim_notes", [False, True])
+def test_code_rendered_text_passes_its_own_audit(case: InspectionInput, claim_notes: bool) -> None:
+    """Every claim in the template's own text is verified, except its explanation of the
+    uncertainty outside the training range, which the audit never verifies."""
+    sheet = build_facts(case)
+    for text in template_draft(sheet, claim_notes=claim_notes).sections().values():
+        verdicts = audit_claims(checked_text(text), sheet)
+        assert [v for v in verdicts if v.reason and v.claim.kind != "explanation"] == []
+
+
+# --- the labelled sets -----------------------------------------------------------------------
+
+
+def test_the_labelled_sets_give_the_published_precision_and_recall() -> None:
+    first = {
+        s: {r.claim: r for r in evaluate_claim_set(project_path(CLAIM_SET_PATH), s)}
+        for s in (
+            "ban",
+            "gate",
+            "audit",
+        )
+    }
+    review = {
+        s: {r.claim: r for r in evaluate_claim_set(project_path(REVIEW_SET_PATH), s)}
+        for s in ("ban", "gate", "audit")
+    }
+    assert first["audit"]["all"].sentences == 96 and review["audit"]["all"].sentences == 49
+    # the audit finds every wrong claim in both sets; on the first set it also flags two
+    # correct sentences, because "bei" no longer exempts and explanations are not verified
+    assert first["audit"]["all"].recall == review["audit"]["all"].recall == 1.0
+    assert sorted(first["audit"]["all"].false_positives) == [
+        "Bei Eingaben außerhalb des Trainingsbereichs ist eine Prognose besonders vorsichtig zu "
+        "verwenden.",
+        "Die Rezeptur ist für das Modell ungewöhnlich, die Prognose ist daher besonders unsicher.",
+    ]
+    # the live gate rejects every claim of both sets, and many sentences without one
+    assert first["gate"]["all"].recall == review["gate"]["all"].recall == 1.0
+    assert len(first["gate"]["all"].false_positives) == 14
+    assert review["ban"]["all"].false_positives == ["Der Rissbefund lässt sich klar erläutern."]
     published = RESULTS.read_text(encoding="utf-8")
     assert f"<!-- claim-set:begin -->\n{claim_set_block().strip()}\n<!-- claim-set:end -->" in (
         published
     )
 
 
-def test_v4_is_the_default_and_v5_adds_claims_only() -> None:
-    sheet = build_facts(NO_CRACK)
-    text = "Die 3 Befunde zeigen deutlich einen Riss. Die Sichtprüfung ist nötig."
-    v4 = check_narrative_text(text)
-    assert v4 == check_narrative_text(text, version=4, sheet=sheet)
-    v5 = check_narrative_text(text, version=5, sheet=sheet)
-    assert [c for c in v5.checks if c.kind != "claim"] == v4.checks
-    assert {c.value for c in v5.violations if c.kind == "claim"} == {"crack_decision"}
-    with pytest.raises(ValueError, match="fact sheet"):
-        check_narrative_text(text, version=5)
-
-
-@pytest.mark.parametrize("case", load_cases(project_path(CONFIG.cases_path)), ids=str)
-def test_code_rendered_text_verifies_against_its_own_facts(case: InspectionInput) -> None:
-    sheet = build_facts(case)
-    checked = check_narrative(template_draft(sheet).sections(), version=5, sheet=sheet)
-    assert not [c for c in checked.violations if c.kind == "claim"]
+# --- the published runs ----------------------------------------------------------------------
 
 
 @pytest.mark.smoke
@@ -208,17 +401,13 @@ def test_published_replays_rescore_to_the_identical_v4_tables(
         }
     )
     replays = project_path(config.replay_dir)
-    # The published figures come from a fresh process; other modules (crack figures) change
-    # matplotlib's global style on import, so render with the file defaults.
-    with matplotlib.rc_context():
-        matplotlib.rc_file_defaults()
-        run = run_comparison(
-            local,
-            load_cases(project_path(config.cases_path)),
-            client_factory=lambda model: ReplayClient.from_directory(replays, model),
-            source="replay",
-            record_replays=False,
-        )
+    run = run_comparison(
+        local,
+        load_cases(project_path(config.cases_path)),
+        client_factory=lambda model: ReplayClient.from_directory(replays, model),
+        source="replay",
+        record_replays=False,
+    )
     assert all(row.replay_misses == 0 for row in run.metrics)
     assert doc.read_bytes() == published_doc.read_bytes()
     assert (tmp_path / "figures" / "model_comparison.png").read_bytes() == (
@@ -227,12 +416,30 @@ def test_published_replays_rescore_to_the_identical_v4_tables(
 
 
 @pytest.mark.smoke
+def test_importing_the_crack_figures_leaves_the_report_figure_unchanged(tmp_path: Path) -> None:
+    """The crack figures used to set matplotlib's global style on import, which changed the
+    bytes of the report figure when both ran in one process."""
+    import importlib
+
+    import matplotlib as mpl
+
+    import baulens.cracks.figures as crack_figures
+
+    before = dict(mpl.rcParams)
+    importlib.reload(crack_figures)  # runs the module's import-time code again
+    assert dict(mpl.rcParams) == before
+    test_published_replays_rescore_to_the_identical_v4_tables(tmp_path, "configs/report.yaml")
+
+
+@pytest.mark.smoke
 @pytest.mark.parametrize("config_path", ["configs/report.yaml", "configs/report_gpu.yaml"])
 def test_the_published_recheck_matches_the_recorded_replies(config_path: str) -> None:
     from baulens.report.recheck import recheck_block, recheck_marker
 
     config = load_config(Path(config_path), ReportConfig)
-    recheck = recheck_recorded(config, load_cases(project_path(config.cases_path)))
+    cases = load_cases(project_path(config.cases_path))
+    assert publication_mismatch(config, cases) is None
+    recheck = recheck_recorded(config, cases)
     assert all(row.replay_misses == 0 for row in recheck.rows)
     marker = recheck_marker(config)
     block = recheck_block(recheck, Path(config_path)).strip()
@@ -244,16 +451,28 @@ def test_the_published_recheck_matches_the_recorded_replies(config_path: str) ->
 def test_laptop_recheck_catches_the_hand_reviewed_problems() -> None:
     recheck = recheck_recorded(CONFIG, load_cases(project_path(CONFIG.cases_path)))
     rejected = {(row.model, case) for row in recheck.rows for case in row.rejected_v5}
+    unverified = {(row.model, case) for row in recheck.rows for case in row.audit_unverified}
     accepted = sum(row.accepted_v4 for row in recheck.rows)
     assert accepted == 11
     # the hand review found problems in all accepted narratives except gemma PB-018 and PB-024
     assert ("gemma3:4b", "PB-018") not in rejected and ("gemma3:4b", "PB-024") not in rejected
     assert len(rejected) == 8
+    # every banned narrative also has a claim the audit cannot verify
+    assert unverified == rejected
     # missed: llama PB-005 only refers to a crack classification the case does not have
     assert ("llama3.2:3b", "PB-005") not in rejected
 
 
-# --- delivery path ------------------------------------------------------------------------
+def test_a_recheck_of_another_run_is_not_published() -> None:
+    cases = load_cases(project_path(CONFIG.cases_path))
+    assert publication_mismatch(CONFIG, cases) is None
+    assert "models" in (
+        publication_mismatch(CONFIG.model_copy(update={"models": ["llama3.2:3b"]}), cases) or ""
+    )
+    assert "cases" in (publication_mismatch(CONFIG, cases[:-1]) or "")
+
+
+# --- delivery path ---------------------------------------------------------------------------
 
 V4_ONLY = narrative_reply(bewertung="Die Prognose der Druckfestigkeit ist realistisch.")
 
@@ -271,9 +490,23 @@ def test_live_delivery_uses_v5_and_falls_back_to_the_template() -> None:
     assert result.faithfulness is not None
     claim = next(c for c in result.faithfulness.violations if c.kind == "claim")
     assert claim.value == "interval" and claim.text == "realistisch"
-    # the correction prompt names the unverified claim
+    # the correction prompt names the banned claim and says where the facts are
     correction = client.calls[1][-1].content
-    assert "„realistisch“" in correction and "nicht gedeckt" in correction
+    assert "„realistisch“" in correction and "von Code erzeugten Befunden" in correction
+
+
+def test_under_v5_code_renders_the_interval_and_extrapolation_sentences() -> None:
+    client = FakeClient([narrative_reply()])
+    result = generate_report(OUTSIDE, client, CONFIG)
+    assert result.status == "accepted"
+    strength = result.delivered.draft.druckfestigkeit or ""
+    assert INTERVAL_NOTE in strength and EXTRAPOLATION_NOTE in strength
+    # the model sees the findings as they are delivered
+    assert INTERVAL_NOTE in client.calls[0][-1].content
+    v4 = generate_report(OUTSIDE, FakeClient([narrative_reply()]), CONFIG, narrative_checker=4)
+    assert INTERVAL_NOTE not in (v4.delivered.draft.druckfestigkeit or "")
+    inside = generate_report(INSIDE, FakeClient([narrative_reply()]), CONFIG)
+    assert EXTRAPOLATION_NOTE not in (inside.delivered.draft.druckfestigkeit or "")
 
 
 def test_live_delivery_can_select_v4() -> None:
@@ -296,16 +529,23 @@ def test_replays_keep_the_v4_check_they_were_recorded_with() -> None:
     assert replayed.status == "accepted"
     client = ReplayClient.from_directory(project_path(CONFIG.replay_dir), "llama3.2:3b")
     stricter = generate_report(case, client, CONFIG, mode="narrative", narrative_checker=5)
-    # v5 asks for a correction that was never recorded; the template is delivered
+    # v5 changes the prompt and asks for corrections that were never recorded
     assert stricter.status == "replay_miss" and stricter.fallback_used
+
+
+# --- CLI -------------------------------------------------------------------------------------
+
+
+def _plain(output: str) -> str:
+    """CI may force colour and a narrow box; compare messages without styling or wrapping."""
+    unstyled = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    return " ".join(re.sub(r"[─-╿]", " ", unstyled).split())
 
 
 @pytest.mark.smoke
 def test_cli_recheck_writes_only_its_blocks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import re
-
     from typer.testing import CliRunner
 
     import baulens.cli as cli
@@ -321,10 +561,7 @@ def test_cli_recheck_writes_only_its_blocks(
     monkeypatch.setattr(cli, "load_config", lambda *_: config)
     missing = runner.invoke(cli.app, ["report", "recheck"], env={"COLUMNS": "200"})
     assert missing.exit_code == 1
-    # CI may force colour and a narrow box; compare the message without styling or wrapping.
-    unstyled = re.sub(r"\x1b\[[0-9;]*m", "", missing.output)
-    plain = " ".join(re.sub(r"[─-╿]", " ", unstyled).split())
-    assert "recheck-v5:default:begin/end" in plain
+    assert "recheck-v5:default:begin/end" in _plain(missing.output)
     assert doc.read_text(encoding="utf-8") == "# Results\n"
 
     blocks = "".join(
@@ -338,3 +575,33 @@ def test_cli_recheck_writes_only_its_blocks(
     assert b"\r\n" not in text and b"old" not in text and text.endswith(b"tail\n")
     assert runner.invoke(cli.app, ["report", "recheck"]).exit_code == 0
     assert doc.read_bytes() == text  # idempotent
+
+
+@pytest.mark.smoke
+def test_cli_recheck_of_another_run_goes_to_a_scratch_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typer.testing import CliRunner
+
+    import baulens.cli as cli
+
+    doc = tmp_path / "report.md"
+    blocks = "".join(
+        f"<!-- {name}:begin -->\nold\n<!-- {name}:end -->\n"
+        for name in ("recheck-v5:default", "claim-set")
+    )
+    doc.write_text(f"# Results\n{blocks}", encoding="utf-8")
+    partial = CONFIG.model_copy(
+        update={
+            "results_doc": doc,
+            "models": ["llama3.2:3b"],
+            "artifacts_dir": tmp_path / "artifacts",
+        }
+    )
+    monkeypatch.setattr(cli, "load_config", lambda *_: partial)
+    result = CliRunner().invoke(cli.app, ["report", "recheck"], env={"COLUMNS": "200"})
+    assert result.exit_code == 0, result.output
+    assert "not published" in _plain(result.output)
+    assert doc.read_text(encoding="utf-8") == f"# Results\n{blocks}"
+    scratch = tmp_path / "artifacts" / "recheck" / "recheck-v5-default.md"
+    assert "| llama3.2:3b | 8 | 7 |" in scratch.read_text(encoding="utf-8")

@@ -1,5 +1,5 @@
-"""Checker errors on hand-labelled sentences: the number and findings checks, and the v5
-claim check (precision and recall on ``data/report_claims/labelled.yaml``)."""
+"""Checker errors on hand-labelled sentences: the number and findings checks, and the v5 claim
+ban and the claim audit (precision and recall on the sets in ``data/report_claims``)."""
 
 from collections.abc import Sequence
 from pathlib import Path
@@ -9,9 +9,9 @@ import yaml
 from pydantic import BaseModel, ConfigDict
 
 from baulens.report.claims import CLAIM_TYPES
-from baulens.report.facts import build_facts
+from baulens.report.facts import FactSheet, build_facts
 from baulens.report.faithfulness import check_text
-from baulens.report.narrative import check_claim_text, check_narrative_text
+from baulens.report.narrative import audit_claim_text, ban_claim_text, check_narrative_text
 from baulens.schemas import ConcreteMix, CrackPrediction, InspectionInput, StrengthPrediction
 
 
@@ -137,14 +137,37 @@ class ClaimProfile(BaseModel):
         )
 
 
+ClaimSemantics = Literal["ban", "gate", "audit"]
+"""How a claim sentence is judged: the claim ban alone, the full live gate (checker v5 = v4
+plus the ban), or the post-hoc audit against the facts."""
+CLAIM_SEMANTICS: tuple[ClaimSemantics, ...] = ("ban", "gate", "audit")
+
+
 class ClaimSentence(BaseModel):
+    """One labelled sentence; the first set gives ``expected`` (audit semantics), the second
+    gives ``ban`` and ``audit`` separately."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     claim: ClaimLabel
     profile: str
-    expected: Literal["pass", "violation"]
+    expected: Literal["pass", "violation"] | None = None
+    ban: Literal["pass", "violation"] | None = None
+    audit: Literal["pass", "violation"] | None = None
+    source: str | None = None
     tags: list[str] = []
     text: str
+
+    def violation(self, semantics: ClaimSemantics) -> bool:
+        """The expected verdict. Without an explicit ``ban`` label, every sentence that is not
+        tagged ``mention`` makes a claim, so the ban (and the gate) should reject it."""
+        if semantics == "audit":
+            label = self.audit or self.expected
+        else:
+            label = self.ban or ("pass" if "mention" in self.tags else "violation")
+        if label is None:
+            raise ValueError(f"no expected verdict for {self.text!r}")
+        return label == "violation"
 
 
 class ClaimSet(BaseModel):
@@ -155,11 +178,12 @@ class ClaimSet(BaseModel):
 
 
 class ClaimTypeResult(BaseModel):
-    """Confusion counts of the claim check for one claim type; a violation is a positive."""
+    """Confusion counts of one semantics for one claim type; a violation is a positive."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     claim: ClaimLabel | Literal["all"]
+    semantics: ClaimSemantics
     sentences: int
     true_positives: int
     false_positives: list[str]
@@ -180,10 +204,21 @@ def load_claim_set(path: Path) -> ClaimSet:
     return ClaimSet.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
 
 
+def _flagged(sentence: ClaimSentence, semantics: ClaimSemantics, sheet: FactSheet) -> bool:
+    if semantics == "ban":
+        return not ban_claim_text(sentence.text).faithful
+    if semantics == "gate":
+        return not check_narrative_text(sentence.text, version=5).faithful
+    return not audit_claim_text(sentence.text, sheet).faithful
+
+
 def evaluate_claim_set(
-    path: Path, *, crack_near_threshold_logit_delta: float = 1.0
+    path: Path,
+    semantics: ClaimSemantics,
+    *,
+    crack_near_threshold_logit_delta: float = 1.0,
 ) -> list[ClaimTypeResult]:
-    """Run the v5 claim check alone on every labelled sentence; one row per type and overall."""
+    """Judge every labelled sentence under ``semantics``; one row per claim type and overall."""
     data = load_claim_set(path)
     sheets = {
         name: build_facts(
@@ -191,38 +226,53 @@ def evaluate_claim_set(
         )
         for name, profile in data.profiles.items()
     }
-    flagged = {
-        index: not check_claim_text(sentence.text, sheets[sentence.profile]).faithful
-        for index, sentence in enumerate(data.sentences)
-    }
+    flagged = [_flagged(s, semantics, sheets[s.profile]) for s in data.sentences]
+    expected = [s.violation(semantics) for s in data.sentences]
     rows = []
     scopes: tuple[ClaimLabel | Literal["all"], ...] = (*CLAIM_TYPES, "all")
     for claim in scopes:
-        chosen = [(index, s) for index, s in enumerate(data.sentences) if claim in {"all", s.claim}]
+        chosen = [i for i, s in enumerate(data.sentences) if claim in {"all", s.claim}]
+        texts = [data.sentences[i].text for i in chosen]
         rows.append(
             ClaimTypeResult(
                 claim=claim,
+                semantics=semantics,
                 sentences=len(chosen),
-                true_positives=sum(flagged[i] and s.expected == "violation" for i, s in chosen),
-                false_positives=[s.text for i, s in chosen if flagged[i] and s.expected == "pass"],
+                true_positives=sum(flagged[i] and expected[i] for i in chosen),
+                false_positives=[
+                    t for i, t in zip(chosen, texts, strict=True) if flagged[i] and not expected[i]
+                ],
                 false_negatives=[
-                    s.text for i, s in chosen if not flagged[i] and s.expected == "violation"
+                    t for i, t in zip(chosen, texts, strict=True) if expected[i] and not flagged[i]
                 ],
             )
         )
     return rows
 
 
-def claim_set_summary(rows: Sequence[ClaimTypeResult]) -> str:
-    lines = [
-        "| Claim type | Sentences | Expected violations | Flagged | Precision | Recall |",
-        "| --- | ---: | ---: | ---: | ---: | ---: |",
-    ]
-    for row in rows:
-        positives = row.true_positives + len(row.false_negatives)
-        flagged = row.true_positives + len(row.false_positives)
-        lines.append(
-            f"| {row.claim} | {row.sentences} | {positives} | {flagged} | "
-            f"{row.precision:.2f} | {row.recall:.2f} |"
-        )
+_SEMANTICS_TITLES: dict[ClaimSemantics, str] = {
+    "ban": "Ban alone",
+    "gate": "Live gate (v4 + ban)",
+    "audit": "Audit",
+}
+
+
+def claim_set_summary(results: dict[ClaimSemantics, list[ClaimTypeResult]]) -> str:
+    """Precision and recall per claim type, one column group per semantics."""
+    order = [semantics for semantics in CLAIM_SEMANTICS if semantics in results]
+    header = (
+        "| Claim type | Sentences | "
+        + " | ".join(f"{_SEMANTICS_TITLES[s]}: expected / flagged / P / R" for s in order)
+        + " |"
+    )
+    lines = [header, "| --- | ---: | " + " | ".join("---:" for _ in order) + " |"]
+    first = results[order[0]]
+    for index, row in enumerate(first):
+        cells = []
+        for semantics in order:
+            other = results[semantics][index]
+            positives = other.true_positives + len(other.false_negatives)
+            flagged = other.true_positives + len(other.false_positives)
+            cells.append(f"{positives} / {flagged} / {other.precision:.2f} / {other.recall:.2f}")
+        lines.append(f"| {row.claim} | {row.sentences} | " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"

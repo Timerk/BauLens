@@ -264,9 +264,7 @@ def to_response(
         facts = {name: text for name, text in sections.items() if name in FACT_SECTIONS}
         narrative = {name: text for name, text in sections.items() if name in NARRATIVE_SECTIONS}
         checks = _verdicts(check_sections(facts, sheet), violations_only=False)
-        checks += _verdicts(
-            check_narrative(narrative, version=checker, sheet=sheet), violations_only=False
-        )
+        checks += _verdicts(check_narrative(narrative, version=checker), violations_only=False)
     else:
         checks = _verdicts(check_sections(sections, sheet), violations_only=False)
     rejected = (

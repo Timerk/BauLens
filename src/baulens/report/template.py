@@ -5,6 +5,12 @@ report and provides the fallback narrative. It only inserts ``Fact.display`` str
 passes the free-text check by construction; the tests assert that for every evaluation case.
 Free-text metadata (model names, versions, file and element names) is shortened to
 :data:`MAX_METADATA_CHARS` so that no section can exceed its length limit.
+
+With ``claim_notes`` (narrative checker v5, which bans the model from stating them) the
+strength finding also carries the fixed sentences the model would otherwise have to write:
+:data:`INTERVAL_NOTE` and, outside the training range, :data:`EXTRAPOLATION_NOTE`. The crack
+finding already states the decision, the side of the threshold and, near it, that the result
+is uncertain.
 """
 
 from baulens.report.facts import Fact, FactSheet
@@ -19,6 +25,11 @@ from baulens.report.schemas import (
 TEMPLATE_GENERATOR = "template"
 TEMPLATE_PROVENANCE = "Vorlagenbericht ohne Sprachmodell"
 MAX_METADATA_CHARS = 120
+INTERVAL_NOTE = (
+    "Die nominelle Überdeckung ist keine Garantie für den Einzelfall; der tatsächliche Wert "
+    "kann auch außerhalb des Prognoseintervalls liegen."
+)
+EXTRAPOLATION_NOTE = "Für diese Eingaben extrapoliert das Modell."
 TEMPLATE_ASSESSMENT = (
     "Eine sprachliche Bewertung durch ein Sprachmodell liegt nicht vor. Maßgeblich sind die "
     "oben aufgeführten Befunde, die vor jeder Verwendung fachlich zu prüfen sind."
@@ -46,7 +57,7 @@ def _subject(sheet: FactSheet) -> str:
     return f"den Fall {short(case.case_id)}"
 
 
-def template_draft(sheet: FactSheet) -> ReportDraft:
+def template_draft(sheet: FactSheet, *, claim_notes: bool = False) -> ReportDraft:
     case = sheet.case
     strength, crack = case.strength, case.crack
     summary: list[str] = []
@@ -82,6 +93,10 @@ def template_draft(sheet: FactSheet) -> ReportDraft:
             f"Das Prognoseintervall mit einer nominellen Überdeckung von {coverage} reicht von "
             f"{lower} bis {upper}. {domain}"
         )
+        if claim_notes:
+            strength_text += f" {INTERVAL_NOTE}"
+            if not strength.in_training_domain:
+                strength_text += f" {EXTRAPOLATION_NOTE}"
         limits.append(
             "Die Druckfestigkeit ist eine Modellschätzung und keine Messung; der tatsächliche "
             "Wert kann auch außerhalb des Prognoseintervalls liegen."
@@ -163,9 +178,9 @@ def template_report(sheet: FactSheet) -> InspectionReport:
     )
 
 
-def template_facts(sheet: FactSheet) -> dict[SectionName, str]:
+def template_facts(sheet: FactSheet, *, claim_notes: bool = False) -> dict[SectionName, str]:
     """The code-rendered findings of a report ("Befunde")."""
-    sections = template_draft(sheet).sections()
+    sections = template_draft(sheet, claim_notes=claim_notes).sections()
     return {name: text for name, text in sections.items() if name in FACT_SECTIONS}
 
 

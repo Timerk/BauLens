@@ -13,8 +13,10 @@ Two modes share one policy:
     comparisons, decisions, identifiers and dates). The model writes only an assessment,
     limitations and recommendations; :mod:`baulens.report.narrative` rejects any numeral,
     brace or restated finding in them and, with checker v5 (the default for new live
-    narratives), any crack-decision, training-domain or interval claim the facts do not
-    support. Replays keep v4, the check they were recorded with. A rejected narrative is
+    narratives), any crack-decision, training-domain or interval claim at all, true or
+    false: under v5 code states those facts, including fixed sentences on the interval and
+    extrapolation in the strength finding. Replays keep v4, the check they were recorded
+    with. A rejected narrative is
     replaced by the template narrative, so the delivered report is always code findings plus
     a checked or a template narrative, labelled as such.
 ``free`` (experimental, not a delivery mode)
@@ -227,12 +229,12 @@ def _check(
         draft = parse_draft(text, sheet)
         return draft, check_sections(draft.sections(), sheet), None
     narrative = parse_narrative(text)
-    combined = {**template_facts(sheet), **narrative}
+    combined = {**template_facts(sheet, claim_notes=checker == 5), **narrative}
     try:
         draft = ReportDraft.model_validate(combined)
     except ValidationError as error:
         raise DraftError(f"Bericht ungültig: {error.errors()[0]['msg']}") from error
-    result = check_narrative(narrative, version=checker, sheet=sheet)
+    result = check_narrative(narrative, version=checker)
     return draft, result, {str(k): v for k, v in narrative.items()}
 
 
@@ -282,8 +284,9 @@ def generate_report(
 
 
 def narrative_checker_for(client: LLMClient, config: ReportConfig) -> NarrativeCheckerVersion:
-    """The narrative check for ``client``: v4 for recorded replies, else the config's."""
-    if client.source == "replay":
+    """The narrative check for ``client``: v4 for recorded replies and for recording them
+    (recordings are replayed with v4), else the config's."""
+    if client.source == "replay" or isinstance(client, RecordingClient):
         return COMPARISON_NARRATIVE_CHECKER
     return config.narrative_checker
 
@@ -304,7 +307,7 @@ def _generate_with_model(
         client.begin_case(case.case_id, digest, prompt.prompt_version)
     schema = draft_schema(sheet, mode)
     options = generation_options(config)
-    messages: list[ChatMessage] = initial_messages(sheet, prompt)
+    messages: list[ChatMessage] = initial_messages(sheet, prompt, claim_notes=checker == 5)
 
     attempts: list[Attempt] = []
     candidate: InspectionReport | None = None

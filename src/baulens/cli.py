@@ -406,9 +406,9 @@ def report_generate(
     elif result.source == "live" and config.narrative_checker == 5:
         _say(
             console,
-            "EXPERIMENTELL: Sprachmodell-Bewertung, geprüft auf Zahlen, Befunde und Aussagen "
-            "zu Rissbefund, Trainingsbereich und Prognoseintervall (Prüfung v5); "
-            "Wahrheitsgehalt sonst nicht geprüft.",
+            "EXPERIMENTELL: Sprachmodell-Bewertung, geprüft auf Zahlen, Befunde und erkannte "
+            "Aussagen zu Rissbefund, Trainingsbereich und Prognoseintervall, die nur der Code "
+            "machen darf (Prüfung v5); Wahrheitsgehalt nicht geprüft.",
         )
     elif result.source != "template":
         _say(
@@ -544,13 +544,19 @@ def report_recheck(
         typer.Option("--docs/--no-docs", help="Write the re-check section of the results page."),
     ] = True,
 ) -> None:
-    """Re-check the recorded accepted narratives with narrative checker v5 (offline)."""
+    """Re-check the recorded accepted narratives with checker v5 and the claim audit (offline).
+
+    The results page is updated only for the published run (same models, cases and recorded
+    replies as its comparison.json); any other configuration is written to a scratch file.
+    """
     from baulens.report.recheck import (
         claim_set_block,
+        publication_mismatch,
         recheck_block,
         recheck_marker,
         recheck_recorded,
         render_blocks,
+        scratch_path,
     )
 
     config = load_config(config_path, ReportConfig)
@@ -560,10 +566,21 @@ def report_recheck(
     _say(console, block)
     if not update_docs or config.results_doc is None:
         return
+    marker = recheck_marker(config)
+    blocks = {marker: block, "claim-set": claim_set_block()}
+    mismatch = publication_mismatch(config, cases)
+    if mismatch is not None:
+        scratch = scratch_path(config)
+        scratch.parent.mkdir(parents=True, exist_ok=True)
+        scratch.write_bytes("\n".join(blocks.values()).encode("utf-8"))
+        typer.echo(
+            f"not published to {config.results_doc}: {mismatch}. Re-check written to {scratch}.",
+            err=True,
+        )
+        return
     path = project_path(config.results_doc)
     text = path.read_text(encoding="utf-8") if path.exists() else ""
-    marker = recheck_marker(config)
-    rendered = render_blocks(text, {marker: block, "claim-set": claim_set_block()})
+    rendered = render_blocks(text, blocks)
     if rendered is None:
         typer.echo(
             f"{config.results_doc} needs exactly one <!-- {marker}:begin/end --> and one "

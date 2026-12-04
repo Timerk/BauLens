@@ -107,8 +107,9 @@ def test_delivered_report_is_code_findings_plus_checked_narrative() -> None:
     result = generate_report(case, FakeClient([narrative_reply()], model="m"), CONFIG)
     assert result.status == "accepted" and not result.fallback_used
     sections = result.delivered.draft.sections()
+    # checker v5 (the default for new narratives) adds its fixed sentences to the findings
     assert {name: sections[name] for name in FACT_SECTIONS if name in sections} == template_facts(
-        sheet
+        sheet, claim_notes=True
     )
     assert {name: sections[name] for name in NARRATIVE_SECTIONS} == NARRATIVE
     assert check_narrative({name: sections[name] for name in NARRATIVE_SECTIONS}).faithful
