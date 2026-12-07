@@ -17,6 +17,7 @@ htmlcov/
 !/data/report_claims/labelled.yaml
 !/data/report_claims/review_round1.yaml
 !/data/report_claims/review_round2.yaml
+!/data/report_claims/heldout.yaml
 !/data/report_replays/qwen2.5_3b.jsonl
 !/data/report_replays/llama3.2_3b.jsonl
 !/data/report_replays/gemma3_4b.jsonl

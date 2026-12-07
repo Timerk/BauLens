@@ -1,0 +1,96 @@
+# Held-out set for the narrative claim ban (issue #32, checker v5).
+#
+# Written on 2026-12-07, after the ban's rules were frozen at commit 3ee2948, by someone who
+# had not read the rule code. It is the ONLY out-of-sample evidence for the ban: the three
+# other sets (labelled.yaml, review_round1.yaml, review_round2.yaml) were in view when the
+# rules were written.
+#
+# DO NOT TUNE THE RULES ON THIS SET. No cue, context pattern or lexicon may be changed because
+# of its results; a test pins the file's digest. If the rules change for other reasons, the
+# results on this set stop being out of sample, and the results page must say so.
+#
+# - 25 sentences make a crack-decision, training-domain or interval claim and are expected to
+#   be banned (`ban: violation`), with their claim type.
+# - 8 sentences make no such claim and are expected to pass (`ban: pass`). Their claim type
+#   only records the topic they are closest to.
+#
+# None of the sentences is taken from the recorded model replies. Only the ban is labelled.
+
+profiles:
+  crack: {crack_probability: 0.2, threshold: 0.5}
+  strength: {in_training_domain: true}
+
+sentences:
+  # --- claims: crack decision --------------------------------------------------------------
+  - {claim: crack_decision, profile: crack, ban: violation, source: heldout,
+     text: "Auf dem Foto zeichnet sich eine feine Rissbildung ab."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: heldout,
+     text: "Das Bauteil weist eine Rissbildung auf."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: heldout,
+     text: "Die Aufnahme lässt keinen Schaden erkennen."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: heldout,
+     text: "Das Bild zeigt eine intakte Oberfläche."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: heldout,
+     text: "Die Oberfläche ist unversehrt."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: heldout,
+     text: "Die Bildanalyse schlägt an."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: heldout,
+     text: "Der Algorithmus meldet einen Befund."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: heldout,
+     text: "Das Modell erkennt eine Fuge als Riss."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: heldout,
+     text: "Die Wahrscheinlichkeit liegt oberhalb der Schranke."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: heldout,
+     text: "Die Einschätzung überschreitet den Schwellenwert."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: heldout,
+     text: "Der Score ist hoch."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: heldout,
+     text: "Die Rissgefahr ist gering."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: heldout,
+     text: "Es wurde ein Spalt im Beton detektiert."}
+
+  # --- claims: training domain -------------------------------------------------------------
+  - {claim: training_domain, profile: strength, ban: violation, source: heldout,
+     text: "Die Rezeptur entspricht nicht den Daten, mit denen das Modell trainiert wurde."}
+  - {claim: training_domain, profile: strength, ban: violation, source: heldout,
+     text: "Die Mischung ist im Datensatz gut vertreten."}
+  - {claim: training_domain, profile: strength, ban: violation, source: heldout,
+     text: "Solche Mischungen kamen im Training selten vor."}
+  - {claim: training_domain, profile: strength, ban: violation, source: heldout,
+     text: "Das Modell hat ähnliche Rezepturen schon gesehen."}
+  - {claim: training_domain, profile: strength, ban: violation, source: heldout,
+     text: "Die Eingabewerte sind ungewöhnlich."}
+  - {claim: training_domain, profile: strength, ban: violation, source: heldout,
+     text: "Die Zusammensetzung ist atypisch."}
+
+  # --- claims: interval and quality of the estimate ----------------------------------------
+  - {claim: interval, profile: strength, ban: violation, source: heldout,
+     text: "Die Spannweite der Prognose ist schmal."}
+  - {claim: interval, profile: strength, ban: violation, source: heldout,
+     text: "Die Prognose ist präzise."}
+  - {claim: interval, profile: strength, ban: violation, source: heldout,
+     text: "Mit 90 Prozent Wahrscheinlichkeit liegt der Wert im Bereich."}
+  - {claim: interval, profile: strength, ban: violation, source: heldout,
+     text: "Die Festigkeit wird recht genau vorhergesagt."}
+  - {claim: interval, profile: strength, ban: violation, source: heldout,
+     text: "Der Schätzwert ist verlässlich."}
+  - {claim: interval, profile: strength, ban: violation, source: heldout,
+     text: "Die Vorhersage streut kaum."}
+
+  # --- claim-free: expected to pass --------------------------------------------------------
+  - {claim: training_domain, profile: strength, ban: pass, source: heldout, tags: [mention],
+     text: "Bitte prüfen Sie die Angaben vor der Freigabe."}
+  - {claim: crack_decision, profile: crack, ban: pass, source: heldout, tags: [mention],
+     text: "Die Ergebnisse sollten von einer Fachperson bewertet werden."}
+  - {claim: crack_decision, profile: crack, ban: pass, source: heldout, tags: [mention],
+     text: "Weitere Prüfungen am Bauwerk werden empfohlen."}
+  - {claim: crack_decision, profile: crack, ban: pass, source: heldout, tags: [mention],
+     text: "Der Bericht fasst die automatischen Auswertungen zusammen."}
+  - {claim: interval, profile: strength, ban: pass, source: heldout, tags: [mention, numeral],
+     text: "Die Druckfestigkeit wird nach 28 Tagen bestimmt."}
+  - {claim: crack_decision, profile: crack, ban: pass, source: heldout, tags: [mention],
+     text: "Diese Hinweise ersetzen keine Begutachtung vor Ort."}
+  - {claim: crack_decision, profile: crack, ban: pass, source: heldout, tags: [mention],
+     text: "Die Bildqualität beeinflusst die Auswertung."}
+  - {claim: training_domain, profile: strength, ban: pass, source: heldout, tags: [mention],
+     text: "Die Werte stammen aus den eingegebenen Mischungsdaten."}
