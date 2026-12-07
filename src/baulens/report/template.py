@@ -6,11 +6,11 @@ passes the free-text check by construction; the tests assert that for every eval
 Free-text metadata (model names, versions, file and element names) is shortened to
 :data:`MAX_METADATA_CHARS` so that no section can exceed its length limit.
 
-With ``claim_notes`` (narrative checker v5, which bans the model from stating them) the
-strength finding also carries the fixed sentences the model would otherwise have to write:
-:data:`INTERVAL_NOTE` and, outside the training range, :data:`EXTRAPOLATION_NOTE`. The crack
-finding already states the decision, the side of the threshold and, near it, that the result
-is uncertain.
+With ``claim_notes`` (narrative checker v5, which bans the model from stating it) the
+strength finding also carries the interval caveat the model would otherwise have to write,
+:data:`INTERVAL_NOTE`. The strength finding already states whether the inputs lie in the
+training range, and the crack finding the decision, the side of the threshold and, near it,
+that the result is uncertain.
 """
 
 from baulens.report.facts import Fact, FactSheet
@@ -29,7 +29,6 @@ INTERVAL_NOTE = (
     "Die nominelle Überdeckung ist keine Garantie für den Einzelfall; der tatsächliche Wert "
     "kann auch außerhalb des Prognoseintervalls liegen."
 )
-EXTRAPOLATION_NOTE = "Für diese Eingaben extrapoliert das Modell."
 TEMPLATE_ASSESSMENT = (
     "Eine sprachliche Bewertung durch ein Sprachmodell liegt nicht vor. Maßgeblich sind die "
     "oben aufgeführten Befunde, die vor jeder Verwendung fachlich zu prüfen sind."
@@ -95,8 +94,6 @@ def template_draft(sheet: FactSheet, *, claim_notes: bool = False) -> ReportDraf
         )
         if claim_notes:
             strength_text += f" {INTERVAL_NOTE}"
-            if not strength.in_training_domain:
-                strength_text += f" {EXTRAPOLATION_NOTE}"
         limits.append(
             "Die Druckfestigkeit ist eine Modellschätzung und keine Messung; der tatsächliche "
             "Wert kann auch außerhalb des Prognoseintervalls liegen."

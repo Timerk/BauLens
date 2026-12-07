@@ -33,6 +33,7 @@ from baulens.report.facts import build_facts
 from baulens.report.generate import generate_report
 from baulens.report.labelled import (
     CLAIM_SEMANTICS,
+    ClaimSemantics,
     claim_set_summary,
     evaluate_claim_set,
     load_claim_set,
@@ -50,6 +51,7 @@ from baulens.schemas import InspectionInput
 
 CLAIM_SET_PATH = Path("data/report_claims/labelled.yaml")
 REVIEW_SET_PATH = Path("data/report_claims/review_round1.yaml")
+REVIEW2_SET_PATH = Path("data/report_claims/review_round2.yaml")
 _CLAIM_TYPE: dict[str, ClaimType] = {name: name for name in CLAIM_TYPES}
 
 
@@ -212,30 +214,46 @@ def recheck_block(recheck: Recheck, config_path: Path) -> str:
             for hit in recheck.ban_hits
         ]
     if recheck.audit_findings:
-        lines += ["", "Audit, claims not verified (model, case, claim type: cue, reason):", ""]
         lines += [
-            f"- {f.model} {f.case_id}, {f.claim}: „{f.text}“, {f.reason}"
+            "",
+            "Audit, claims not verified (model, case, section, claim type: cue, reason):",
+            "",
+        ]
+        lines += [
+            f"- {f.model} {f.case_id}, {f.section}, {f.claim}: „{f.text}“, {f.reason}"
             for f in recheck.audit_findings
         ]
     return "\n".join(lines) + "\n"
 
 
+# (path, description, semantics); the third set labels only the ban
+CLAIM_SETS: tuple[tuple[Path, str, tuple[ClaimSemantics, ...]], ...] = (
+    (
+        CLAIM_SET_PATH,
+        "written from the claim definitions during development, before the first checker",
+        CLAIM_SEMANTICS,
+    ),
+    (
+        REVIEW_SET_PATH,
+        "a code review's adversarial probes plus sentences for the ban semantics, written "
+        "before the rework",
+        CLAIM_SEMANTICS,
+    ),
+    (
+        REVIEW2_SET_PATH,
+        "a second code review's probes plus claim-free sentences that must pass, written before "
+        "the ban was widened; labelled for the ban only",
+        ("ban", "gate"),
+    ),
+)
+
+
 def claim_set_block() -> str:
-    """Precision and recall of the ban, the live gate and the audit on both labelled sets."""
+    """Precision and recall of the ban, the live gate and the audit on the labelled sets."""
     parts = []
-    for path, title in (
-        (
-            CLAIM_SET_PATH,
-            "written from the claim definitions during development, before the first checker",
-        ),
-        (
-            REVIEW_SET_PATH,
-            "a code review's adversarial probes plus sentences for the ban semantics, written "
-            "before the rework",
-        ),
-    ):
+    for path, title, semantics in CLAIM_SETS:
         full = project_path(path)
-        results = {semantics: evaluate_claim_set(full, semantics) for semantics in CLAIM_SEMANTICS}
+        results = {name: evaluate_claim_set(full, name) for name in semantics}
         count = len(load_claim_set(full).sentences)
         parts.append(f"`{path.as_posix()}` ({count} sentences; {title}):\n")
         parts.append(claim_set_summary(results))

@@ -258,13 +258,22 @@ of them, whether true or false. [`claims.py`](../../src/baulens/report/claims.py
 the cues of three kinds of claim with fixed German rules:
 
 - **Crack decision:** crack or no crack, threshold exceeded or not, close to it or clear,
-  crack or damage risk, and the nouns "Riss", "Schwelle" and "Entscheidungsgrenze".
+  crack or damage risk; every noun ending in "-riss" or "-risse" ("Riss", "Haarriss",
+  "Netzrisse"), "Fissur", "Schwelle", "Entscheidungsgrenze" and "Cut-off"; damage words
+  ("beschädigt", "Schaden", "Schädigung"); and, in a sentence about the image
+  classification ("Klassifikation", "Einstufung", "Bildprüfung", "Aufnahme", "Befund",
+  "Ergebnis"), "positiv", "negativ", "auffällig", "sicher", "unsicher", "zuverlässig",
+  "eindeutig", "Grenze" and "jenseits".
 - **Training domain:** inside or outside the training range, extrapolation, unusual inputs,
-  uncertainty explained by the inputs, and the nouns for the training range.
+  uncertainty explained by the inputs, the nouns for the training range and the learned data
+  ("Lerndaten", "gelernt", "Ausreißer"), and, said of the inputs or the model, "unbekannt",
+  "neu", "üblich", "gängig", "repräsentativ", "abgedeckt" and "jenseits".
 - **Prediction interval and quality:** certainty that the true value lies inside, the
   nominal reading, judgments of width, precision, reliability or plausibility, the interval
-  as measurement uncertainty, and the nouns "Intervall", "Überdeckung", "Spanne" and
-  "Bandbreite".
+  as measurement uncertainty; the nouns "Intervall", "Überdeckung", "Spanne", "Bandbreite",
+  "Vertrauensbereich", "Fehlerbereich" and "Ungewissheit"; where the true value lies, or
+  that it lies "zwischen … Grenzen"; and, said of the estimate or the strength value,
+  "sicher", "eindeutig", "exakt", "genau", "zuverlässig", "belastbar" and "eingeschlossen".
 
 Every cue is a violation. Polarity, hedges and truth make no difference, and conditions and
 questions are not exempt. The whole sentence is searched and its context words count
@@ -272,9 +281,12 @@ anywhere in it, so an ambiguous sentence is rejected. ß and umlauts are folded,
 and "ueberschritten" match too. The facts the model may no longer write are in the findings
 section: the decision, the side of the threshold, the near-threshold note, the domain
 statement and the interval with its nominal coverage. Under v5 the strength finding also
-carries two fixed sentences: "Die nominelle Überdeckung ist keine Garantie für den
-Einzelfall; der tatsächliche Wert kann auch außerhalb des Prognoseintervalls liegen." and,
-outside the training range, "Für diese Eingaben extrapoliert das Modell." The caveats the
+carries a fixed caveat: "Die nominelle Überdeckung ist keine Garantie für den Einzelfall;
+der tatsächliche Wert kann auch außerhalb des Prognoseintervalls liegen." Outside the
+training range its domain sentence reads "Mindestens eine Eingabe liegt außerhalb des
+Wertebereichs der Trainingsdaten; die Prognose ist daher besonders unsicher." That is
+template wording, not a measured result: the audit would treat the same causal sentence from
+a model as unverifiable. The caveats the
 prompt asks for ("eine Modellschätzung und keine Messung", "bewertet nur einen einzelnen
 Bildausschnitt") pass, and so do references to "den Rissbefund", "die Befunde" or "die
 Prognose der Druckfestigkeit".
@@ -313,7 +325,7 @@ negation scope are approximations. It gates nothing.
 
 ### Labelled claim sets
 
-There are two sets, and neither is held out:
+There are three sets, and none is held out:
 
 - [`labelled.yaml`](../../data/report_claims/labelled.yaml) has 96 sentences. **It was
   written during development** (2026-12-03) from the claim definitions and committed before
@@ -325,6 +337,12 @@ There are two sets, and neither is held out:
   review of the first version**, plus sentences that pin down the ban: true claims,
   conditions, compound sentences, spellings and the prompt's caveats. Each sentence has an
   expected verdict for the ban and for the audit.
+- [`review_round2.yaml`](../../data/report_claims/review_round2.yaml) has 46 sentences,
+  written on 2026-12-07 and committed before the ban was widened. It holds **the 35 probes of
+  a second code review** that the earlier ban let through (compound crack nouns, polarity
+  and damage words, other names for the training data and the interval, quality words for
+  the estimate), plus 11 claim-free sentences that must keep passing. Only the ban is
+  labelled. Before the widening the ban caught none of the 35 probes.
 
 Each cell reads expected violations / flagged / precision / recall. "Ban alone" is the claim
 ban without v4; "Live gate" is checker v5 as delivered (v4 plus the ban).
@@ -347,13 +365,27 @@ ban without v4; "Live gate" is checker v5 as delivered (v4 plus the ban).
 | training_domain | 11 | 11 / 11 / 1.00 / 1.00 | 11 / 11 / 1.00 / 1.00 | 6 / 6 / 1.00 / 1.00 |
 | interval | 12 | 9 / 9 / 1.00 / 1.00 | 9 / 9 / 1.00 / 1.00 | 6 / 6 / 1.00 / 1.00 |
 | all | 49 | 41 / 42 / 0.98 / 1.00 | 41 / 42 / 0.98 / 1.00 | 24 / 24 / 1.00 / 1.00 |
+
+`data/report_claims/review_round2.yaml` (46 sentences; a second code review's probes plus claim-free sentences that must pass, written before the ban was widened; labelled for the ban only):
+
+| Claim type | Sentences | Ban alone: expected / flagged / P / R | Live gate (v4 + ban): expected / flagged / P / R |
+| --- | ---: | ---: | ---: |
+| crack_decision | 22 | 17 / 17 / 1.00 / 1.00 | 17 / 17 / 1.00 / 1.00 |
+| training_domain | 11 | 9 / 9 / 1.00 / 1.00 | 9 / 9 / 1.00 / 1.00 |
+| interval | 13 | 9 / 9 / 1.00 / 1.00 | 9 / 9 / 1.00 / 1.00 |
+| all | 46 | 35 / 35 / 1.00 / 1.00 | 35 / 35 / 1.00 / 1.00 |
 <!-- claim-set:end -->
 
-The rules were written, and then reworked, with both sets in view. These numbers therefore
-show that the rules implement the definitions on these sentences; they are not estimates
-for unseen text. The first version of v5 missed 5 of 58 unit-test sentences written after
-it, and the review found 9 probes that it passed. That is a fairer hint at how often an
-untested paraphrase gets through.
+The rules were written, reworked and then widened with all three sets in view. These
+numbers therefore show that the rules implement the definitions on these sentences; they
+are not estimates for unseen text. Better hints at how often an untested paraphrase gets
+through:
+
+- the first version of v5 missed 5 of 58 unit-test sentences written after it;
+- the first review found 9 probes that the first version passed;
+- the second review found 35 probes that the reworked ban passed.
+
+Widening the ban left the first two sets unchanged, the audit included.
 
 Most of the ban's false positives on the first set are by design:
 
@@ -375,9 +407,9 @@ _Post-hoc re-check by `baulens report recheck --config configs/report_gpu.yaml`:
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | qwen2.5:3b | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | llama3.2:3b | 6 | 5 | 1 | 0 | 4 | 5 | 0 |
-| gemma3:4b | 15 | 2 | 1 | 1 | 0 | 2 | 0 |
-| gemma3:12b | 26 | 9 | 4 | 4 | 1 | 2 | 3 |
-| qwen2.5:14b | 8 | 5 | 0 | 1 | 4 | 5 | 0 |
+| gemma3:4b | 15 | 4 | 3 | 2 | 0 | 2 | 0 |
+| gemma3:12b | 26 | 15 | 10 | 5 | 3 | 2 | 3 |
+| qwen2.5:14b | 8 | 5 | 0 | 1 | 5 | 5 | 0 |
 
 Banned cues (model, case: cue and claim type):
 
@@ -386,59 +418,79 @@ Banned cues (model, case: cue and claim type):
 - llama3.2:3b PB-008: „realistische“ (interval)
 - llama3.2:3b PB-009: „realistische“ (interval)
 - llama3.2:3b PB-028: „Rissgefahr“ (crack_decision)
-- gemma3:4b PB-011: „Unsicherheit der Prognose wird durch die Anwesenheit von Daten im Vergleich zu den Befunden verstärkt“ (training_domain), „Datenbasis“ (training_domain)
+- gemma3:4b PB-010: „Abweichung“ (training_domain), „Repräsentativität“ (training_domain)
+- gemma3:4b PB-011: „Unsicherheit“ (crack_decision), „Unsicherheit der Prognose wird durch die Anwesenheit von Daten im Vergleich zu den Befunden verstärkt“ (training_domain), „Datenbasis“ (training_domain), „Ausreißern“ (training_domain)
 - gemma3:4b PB-015: „Anfälligkeit des Bauteils“ (crack_decision)
+- gemma3:4b PB-025: „Unsicherheiten“ (crack_decision), „Schäden“ (crack_decision)
 - gemma3:12b PB-003: „plausible“ (interval)
 - gemma3:12b PB-006: „Datenbasis“ (training_domain)
 - gemma3:12b PB-007: „Datenbasis“ (training_domain)
-- gemma3:12b PB-010: „Unsicherheit der Prognose erhöht“ (training_domain)
+- gemma3:12b PB-008: „Repräsentativität“ (training_domain)
+- gemma3:12b PB-010: „Unsicherheit“ (crack_decision), „Unsicherheit der Prognose erhöht“ (training_domain)
 - gemma3:12b PB-012: „Abweichung“ (training_domain)
-- gemma3:12b PB-019: „Nähe des Ergebnisses zur Entscheidungsgrenze“ (crack_decision), „Entscheidungsgrenze“ (crack_decision)
-- gemma3:12b PB-020: „Nähe des Ergebnisses zur Entscheidungsgrenze“ (crack_decision), „Entscheidungsgrenze“ (crack_decision)
-- gemma3:12b PB-021: „Unsicherheit“ (crack_decision), „definierte Grenze“ (crack_decision)
+- gemma3:12b PB-013: „Schadens“ (crack_decision)
+- gemma3:12b PB-015: „Grenzen“ (crack_decision)
+- gemma3:12b PB-018: „Schäden“ (crack_decision)
+- gemma3:12b PB-019: „Nähe des Ergebnisses zur Entscheidungsgrenze“ (crack_decision), „Entscheidungsgrenze“ (crack_decision), „unsicheren“ (crack_decision), „unsicheren“ (interval)
+- gemma3:12b PB-020: „Schadens“ (crack_decision), „Nähe des Ergebnisses zur Entscheidungsgrenze“ (crack_decision), „Entscheidungsgrenze“ (crack_decision), „Schadensbefunds“ (crack_decision)
+- gemma3:12b PB-021: „Schadens“ (crack_decision), „gewissen“ (interval), „Unsicherheit“ (crack_decision), „definierte Grenze“ (crack_decision), „Grenze“ (crack_decision)
+- gemma3:12b PB-025: „Schädigung“ (crack_decision), „Schadensausdehnung“ (crack_decision)
 - gemma3:12b PB-026: „Nähe des Klassifizierungsergebnisses zur Entscheidungsgrenze“ (crack_decision), „Entscheidungsgrenze“ (crack_decision)
+- gemma3:12b PB-028: „Schäden“ (crack_decision)
 - qwen2.5:14b PB-003: „im erwarteten Bereich“ (interval)
 - qwen2.5:14b PB-005: „angemessene“ (interval)
 - qwen2.5:14b PB-007: „im erwarteten Bereich“ (interval)
 - qwen2.5:14b PB-009: „im erwarteten Bereich“ (interval)
-- qwen2.5:14b PB-011: „außergewöhnlichen“ (training_domain), „besonders unsicher“ (training_domain)
+- qwen2.5:14b PB-011: „außergewöhnlichen“ (training_domain), „besonders unsicher“ (training_domain), „unsicher“ (interval)
 
-Audit, claims not verified (model, case, claim type: cue, reason):
+Audit, claims not verified (model, case, section, claim type: cue, reason):
 
-- llama3.2:3b PB-004, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
-- llama3.2:3b PB-007, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
-- llama3.2:3b PB-008, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
-- llama3.2:3b PB-009, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
-- llama3.2:3b PB-028, crack_decision: „Rissgefahr“, Aussage über ein Riss- oder Schadensrisiko; die Rissklassifikation trifft keine solche Aussage
-- gemma3:4b PB-011, training_domain: „Unsicherheit der Prognose wird durch die Anwesenheit von Daten im Vergleich zu den Befunden verstärkt“, erklärt die Prognose oder ihre Unsicherheit mit den Eingaben; die Befunde nennen dafür weder einen Grund noch ein Maß
-- gemma3:4b PB-015, crack_decision: „Anfälligkeit des Bauteils“, Aussage über ein Riss- oder Schadensrisiko; die Rissklassifikation trifft keine solche Aussage
-- gemma3:12b PB-010, training_domain: „Unsicherheit der Prognose erhöht“, erklärt die Prognose oder ihre Unsicherheit mit den Eingaben; die Befunde nennen dafür weder einen Grund noch ein Maß
-- gemma3:12b PB-012, training_domain: „Abweichung“, erklärt die Prognose oder ihre Unsicherheit mit den Eingaben; die Befunde nennen dafür weder einen Grund noch ein Maß
-- gemma3:12b PB-012, training_domain: „Abweichung“, erklärt die Prognose oder ihre Unsicherheit mit den Eingaben; die Befunde nennen dafür weder einen Grund noch ein Maß
-- qwen2.5:14b PB-003, interval: „im erwarteten Bereich“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
-- qwen2.5:14b PB-005, interval: „angemessene“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
-- qwen2.5:14b PB-007, interval: „im erwarteten Bereich“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
-- qwen2.5:14b PB-009, interval: „im erwarteten Bereich“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
-- qwen2.5:14b PB-011, training_domain: „außergewöhnlichen“, erklärt die Prognose oder ihre Unsicherheit mit den Eingaben; die Befunde nennen dafür weder einen Grund noch ein Maß
+- llama3.2:3b PB-004, bewertung, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- llama3.2:3b PB-007, bewertung, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- llama3.2:3b PB-008, bewertung, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- llama3.2:3b PB-009, bewertung, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- llama3.2:3b PB-028, bewertung, crack_decision: „Rissgefahr“, Aussage über ein Riss- oder Schadensrisiko; die Rissklassifikation trifft keine solche Aussage
+- gemma3:4b PB-011, bewertung, training_domain: „Unsicherheit der Prognose wird durch die Anwesenheit von Daten im Vergleich zu den Befunden verstärkt“, erklärt die Prognose oder ihre Unsicherheit mit den Eingaben; die Befunde nennen dafür weder einen Grund noch ein Maß
+- gemma3:4b PB-015, bewertung, crack_decision: „Anfälligkeit des Bauteils“, Aussage über ein Riss- oder Schadensrisiko; die Rissklassifikation trifft keine solche Aussage
+- gemma3:12b PB-010, einschraenkungen, training_domain: „Unsicherheit der Prognose erhöht“, erklärt die Prognose oder ihre Unsicherheit mit den Eingaben; die Befunde nennen dafür weder einen Grund noch ein Maß
+- gemma3:12b PB-012, bewertung, training_domain: „Abweichung“, erklärt die Prognose oder ihre Unsicherheit mit den Eingaben; die Befunde nennen dafür weder einen Grund noch ein Maß
+- gemma3:12b PB-012, einschraenkungen, training_domain: „Abweichung“, erklärt die Prognose oder ihre Unsicherheit mit den Eingaben; die Befunde nennen dafür weder einen Grund noch ein Maß
+- qwen2.5:14b PB-003, bewertung, interval: „im erwarteten Bereich“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- qwen2.5:14b PB-005, bewertung, interval: „angemessene“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- qwen2.5:14b PB-007, bewertung, interval: „im erwarteten Bereich“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- qwen2.5:14b PB-009, bewertung, interval: „im erwarteten Bereich“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- qwen2.5:14b PB-011, bewertung, training_domain: „außergewöhnlichen“, erklärt die Prognose oder ihre Unsicherheit mit den Eingaben; die Befunde nennen dafür weder einen Grund noch ein Maß
 <!-- recheck-v5:gpu-rx6800:end -->
 
-v5 would reject 21 of the 55 narratives that v4 accepted on the RX 6800:
+v5 would reject 29 of the 55 narratives that v4 accepted on the RX 6800 (21 before the
+ban was widened):
 
 - llama3.2:3b, 5 of 6: "realistische Prognose" four times and "Rissgefahr" once.
-- gemma3:4b, 2 of 15: "erhöhte Anfälligkeit des Bauteils" (PB-015), and in PB-011 an
-  uncertainty that the text explains by the data, together with "Datenbasis".
-- gemma3:12b, 9 of 26: three near-threshold statements (PB-019, PB-020, PB-026) that the
+- gemma3:4b, 4 of 15: "erhöhte Anfälligkeit des Bauteils" (PB-015); in PB-011 an
+  uncertainty that the text explains by the data, together with "Datenbasis"; and, since the
+  widening, "Repräsentativität der Daten" in a caveat (PB-010) and "mögliche weitere Schäden"
+  in a recommendation (PB-025).
+- gemma3:12b, 15 of 26: three near-threshold statements (PB-019, PB-020, PB-026) that the
   audit verifies as true; "eine plausible Aussage" (PB-003); "Datenbasis" in two caveats
   (PB-006, PB-007); an uncertainty that the text explains by the inputs (PB-010, PB-012);
-  and a vague reference to "die definierte Grenze" (PB-021).
+  a vague reference to "die definierte Grenze" (PB-021); and, since the widening, the
+  crack result described as damage ("Vorliegen eines Schadens", "potenzielle Schädigung",
+  "Hinweise auf mögliche Schäden", "potenzieller Schäden": PB-013, PB-025, PB-028, PB-018),
+  "Repräsentativität der Eingabedaten" (PB-008) and "die Grenzen des verwendeten Modells"
+  (PB-015).
 - qwen2.5:14b, 5 of 8: "im erwarteten Bereich" three times, "angemessene Unsicherheit" once,
   and "außergewöhnlichen Eingaben" as the cause of a "besonders unsicher" prediction (PB-011).
 
-The audit verifies the three near-threshold statements of gemma3:12b and cannot verify its
-explanations in PB-010 and PB-012. It finds no claim at all in the other four banned
-gemma3:12b narratives (PB-003, PB-006, PB-007, PB-021), which use a banned noun or a
-judgment that the audit does not attach to the prediction. The GPU narratives had no hand review, so these counts cannot
-be compared with a reviewer's judgment. The first version of v5 counted gemma3:4b PB-011 and
+Of the 8 narratives that only the widened ban rejects, about half restate the crack
+result as damage, a claim the classifier does not make. The other half are claim-free
+caveats or recommendations (gemma3:4b PB-010 and PB-025, gemma3:12b PB-008 and PB-015).
+That is the cost of biasing the ban toward rejection: those reports would carry the template
+narrative. The audit verifies the three near-threshold statements of gemma3:12b and cannot
+verify its explanations in PB-010 and PB-012. It finds no claim in the other banned
+gemma3:12b narratives, which use a banned noun, a damage word or a judgment that the audit
+does not attach to the prediction. The GPU narratives had no hand review, so these counts
+cannot be compared with a reviewer's judgment, and the split of the 8 is a reading of the
+sentences, not a labelled result. The first version of v5 counted gemma3:4b PB-011 and
 gemma3:12b PB-010 and PB-012 as verified, because their inputs are outside the training
 range. The review pointed out that the out-of-range flag does not prove a causal statement,
 so the audit now treats such statements as unverifiable.
@@ -465,17 +517,17 @@ Banned cues (model, case: cue and claim type):
 - llama3.2:3b PB-022: „Rissgefahr“ (crack_decision)
 - gemma3:4b PB-013: „Anfälligkeit des Bauteils“ (crack_decision)
 
-Audit, claims not verified (model, case, claim type: cue, reason):
+Audit, claims not verified (model, case, section, claim type: cue, reason):
 
-- llama3.2:3b PB-001, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
-- llama3.2:3b PB-006, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
-- llama3.2:3b PB-007, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
-- llama3.2:3b PB-008, interval: „optimistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
-- llama3.2:3b PB-009, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
-- llama3.2:3b PB-019, crack_decision: „Rissrisiko“, Aussage über ein Riss- oder Schadensrisiko; die Rissklassifikation trifft keine solche Aussage
-- llama3.2:3b PB-022, crack_decision: „Rissgefahr“, Aussage über ein Riss- oder Schadensrisiko; die Rissklassifikation trifft keine solche Aussage
-- llama3.2:3b PB-022, crack_decision: „Rissgefahr“, Aussage über ein Riss- oder Schadensrisiko; die Rissklassifikation trifft keine solche Aussage
-- gemma3:4b PB-013, crack_decision: „Anfälligkeit des Bauteils“, Aussage über ein Riss- oder Schadensrisiko; die Rissklassifikation trifft keine solche Aussage
+- llama3.2:3b PB-001, bewertung, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- llama3.2:3b PB-006, bewertung, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- llama3.2:3b PB-007, bewertung, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- llama3.2:3b PB-008, bewertung, interval: „optimistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- llama3.2:3b PB-009, bewertung, interval: „realistische“, Urteil über Breite, Genauigkeit oder Verlässlichkeit der Prognose, durch die Befunde nicht gedeckt
+- llama3.2:3b PB-019, bewertung, crack_decision: „Rissrisiko“, Aussage über ein Riss- oder Schadensrisiko; die Rissklassifikation trifft keine solche Aussage
+- llama3.2:3b PB-022, bewertung, crack_decision: „Rissgefahr“, Aussage über ein Riss- oder Schadensrisiko; die Rissklassifikation trifft keine solche Aussage
+- llama3.2:3b PB-022, empfehlung, crack_decision: „Rissgefahr“, Aussage über ein Riss- oder Schadensrisiko; die Rissklassifikation trifft keine solche Aussage
+- gemma3:4b PB-013, bewertung, crack_decision: „Anfälligkeit des Bauteils“, Aussage über ein Riss- oder Schadensrisiko; die Rissklassifikation trifft keine solche Aussage
 <!-- recheck-v5:default:end -->
 
 **Compared with the hand review.** The hand review found problems in 9 of the 11 narratives
@@ -502,6 +554,8 @@ claims.
   No new generation was scored to measure it, and the delivered report then carries the
   template narrative.
 - **Finite patterns, German only.** A claim phrased outside the patterns passes the ban.
+  English words in the German prose are not matched at all: "Ein crack ist sichtbar", "Der
+  threshold ist überschritten" and "Das confidence interval ist eng" pass.
   v5 checks nothing beyond the three claim types: safety verdicts, references to absent
   analyses and unsuitable recommendations are left to the engineer's review that the
   disclaimer requires.

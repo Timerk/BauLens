@@ -21,8 +21,12 @@ Two uses, deliberately different:
 model may make no such claim at all. Every cue found is a violation, whatever its polarity,
 hedge or truth, and also inside conditions and questions. Each sentence is searched as a
 whole and every context word counts anywhere in the sentence, so ambiguity leads to
-rejection. Some harmless sentences are rejected by design ("Der Rissbefund lässt sich klar
-erläutern").
+rejection. The ban also has cues of its own (``use="ban"``): compound crack nouns, damage
+words, polarity and certainty words said of the classification, novelty and typicality
+words said of the inputs, more names for the interval, and quality words said of the
+estimate. Its context is read more widely than the audit's. Some harmless sentences are
+rejected by design ("Der Rissbefund lässt sich klar erläutern"). English words are not
+matched.
 
 **Audit** (:func:`audit_claims`, post hoc only). Describes recorded narratives by verifying
 each claim against the facts of the case. Sentences are split into clauses (at ``,``, ``;``,
@@ -104,7 +108,9 @@ def _rx(pattern: str) -> re.Pattern[str]:
     return re.compile(fold(pattern)[0], re.IGNORECASE)
 
 
-_THRESHOLD = r"\w*(schwelle|grenzwert)\w*|\bentscheidungsgrenze\w*|\bdefinierte\w* grenze"
+# Every pattern that starts with \w* starts with \b: without it, a long word costs quadratic
+# time, because the search retries the \w* from every character of the word.
+_THRESHOLD = r"\b\w*(schwelle|grenzwert)\w*|\bentscheidungsgrenze\w*|\bdefinierte\w* grenze"
 # Context terms, checked in the clause (audit) or the sentence (ban, and the sentence-scope
 # requirements in both).
 _CONTEXT: dict[Requirement, re.Pattern[str]] = {
@@ -112,7 +118,7 @@ _CONTEXT: dict[Requirement, re.Pattern[str]] = {
     "threshold": _rx(_THRESHOLD),
     "threshold_in_sentence": _rx(_THRESHOLD),
     "crack_context": _rx(
-        r"\briss\w*|klassifi\w*|bildauswertung\w*|bildausschnitt\w*|\w*schwelle\w*"
+        r"\briss\w*|klassifi\w*|bildauswertung\w*|bildausschnitt\w*|\b\w*schwelle\w*"
         r"|entscheidungsgrenze\w*|\bbefund(es|s)?\b"
     ),
     "domain_object": _rx(
@@ -122,13 +128,37 @@ _CONTEXT: dict[Requirement, re.Pattern[str]] = {
     "input_noun": _rx(
         r"eingabe\w*|eingangs\w*|rezeptur\w*|mischung\w*|parameter\w*|zusammensetzung\w*"
     ),
-    "strength": _rx(r"\w*prognose\w*|\w*schätz\w*|vorhersage\w*|druckfestigkeit\w*"),
+    "strength": _rx(r"\b\w*prognose\w*|\b\w*schätz\w*|vorhersage\w*|druckfestigkeit\w*"),
     "subject": _rx(
-        r"\w*intervall\w*|überdeckung\w*|abdeckung\w*|\bspanne\b|bandbreite\w*"
-        r"|streubereich\w*|unsicherheit\w*|\w*prognose\w*|\w*schätz\w*|vorhersage\w*"
+        r"\b\w*intervall\w*|überdeckung\w*|abdeckung\w*|\bspanne\b|bandbreite\w*"
+        r"|streubereich\w*|unsicherheit\w*|\b\w*prognose\w*|\b\w*schätz\w*|vorhersage\w*"
     ),
 }
 _SENTENCE_SCOPE: frozenset[Requirement] = frozenset({"crack_context", "threshold_in_sentence"})
+_CRACK_NOUNS = r"\b\w*riss(e|es|en)?\b|\brissbildung\w*|\brissig\w*|\bfissur\w*|\bhaarriss\w*"
+# The ban reads context more widely than the audit: compound crack nouns ("Haarriss",
+# "Netzrisse"), other words for the image classification, and more names for the training
+# data and for the estimate. Wider context only rejects more.
+_BAN_CONTEXT: dict[Requirement, re.Pattern[str]] = {
+    "crack_noun": _rx(_CRACK_NOUNS),
+    "crack_context": _rx(
+        _CRACK_NOUNS + r"|\briss\w*|klassifi\w*|\bbild(es|s|er|ern)?\b|bildauswertung\w*"
+        r"|bildprüfung\w*|bildausschnitt\w*|\baufnahme\w*|\beinstufung\w*|\beingestuft\b"
+        r"|\b\w*schwelle\w*|entscheidungsgrenze\w*|\bbefund\w*|\bergebnis\w*"
+        r"|\boberfläche\w*|\bbauteil\w*"
+    ),
+    "domain_object": _rx(
+        r"trainings\w*|wertebereich\w*|erfahrungsbereich\w*|gültigkeitsbereich\w*"
+        r"|anwendungsbereich\w*|datenbasis\w*|modellgrundlage\w*|\btrainiert\w*"
+        r"|\bmodell\w*|\blern\w*|\bgelernt\w*|\bdaten\w*"
+    ),
+    "subject": _rx(
+        r"\b\w*intervall\w*|überdeckung\w*|abdeckung\w*|\bspanne\b|bandbreite\w*"
+        r"|streubereich\w*|unsicherheit\w*|\b\w*prognose\w*|\b\w*schätz\w*|vorhersage\w*"
+        r"|vertrauensbereich\w*|konfidenz\w*|fehlerbereich\w*|ungewissheit\w*"
+        r"|\b\w*festigkeit\w*|\bgrenzen\b|\bwert(e|es)?\b|\bangabe\w*|\bergebnis\w*"
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -180,19 +210,72 @@ _KLAR_NOT_DISTANCE = (
 _CUES: tuple[_Cue, ...] = (
     # ban only: the nouns these claims are built on; the model refers to "den Rissbefund",
     # "die Befunde" or "die Prognose der Druckfestigkeit" instead
-    _cue("crack_decision", "reference", r"\b(riss|risse|risses|rissen)\b", use="ban"),
-    _cue("crack_decision", "reference", _THRESHOLD, use="ban"),
+    _cue("crack_decision", "reference", _CRACK_NOUNS, use="ban"),
+    _cue("crack_decision", "reference", _THRESHOLD + r"|\bcut[- ]?off\w*", use="ban"),
+    # ban only: damage, whatever it refers to; the crack classifier outputs no damage
+    _cue(
+        "crack_decision",
+        "reference",
+        r"\b(un)?beschädig\w*|\bschaden\w*|\bschäden\w*|\bschädigung\w*|\bschadens\w*",
+        use="ban",
+    ),
+    # ban only: polarity, salience, certainty and limits said of the image classification
+    _cue(
+        "crack_decision",
+        "reference",
+        r"\bpositiv\w*|\bnegativ\w*|\bauffällig\w*|\bsicher(e[nmrs]?)?\b|\bmit\s+sicherheit\b"
+        r"|\bunsicher\w*|\bzuverlässig\w*|\bunzuverlässig\w*|\bverlässlich\w*|\beindeutig\w*"
+        r"|\bgrenze\w*|\bjenseits\b",
+        "crack_context",
+        use="ban",
+    ),
     _cue(
         "training_domain",
         "reference",
         r"trainings\w*|\btrainiert\w*|wertebereich\w*|erfahrungsbereich\w*"
-        r"|gültigkeitsbereich\w*|anwendungsbereich\w*|datenbasis\w*",
+        r"|gültigkeitsbereich\w*|anwendungsbereich\w*|datenbasis\w*|\blern\w*|\bgelernt\w*"
+        r"|\bausreißer\w*",
+        use="ban",
+    ),
+    # ban only: novelty or typicality of the inputs, or of the inputs for the model
+    _cue(
+        "training_domain",
+        "reference",
+        r"\bunbekannt\w*|\bbekannt\w*|\bneu(e[nmrs]?)?\b|\bneuartig\w*|\büblich\w*"
+        r"|\bunüblich\w*|\bgängig\w*|\bgewöhnlich\w*|\bnormal\w*|\bvertraut\w*"
+        r"|\bjenseits\b|\binnerhalb\b|\baußerhalb\b|\brepräsentativ\w*|\babgedeckt\w*",
+        "input_noun",
+        use="ban",
+    ),
+    _cue(
+        "training_domain",
+        "reference",
+        r"\bunbekannt\w*|\bneu(e[nmrs]?)?\b|\bjenseits\b|\binnerhalb\b|\baußerhalb\b"
+        r"|\brepräsentativ\w*|\babgedeckt\w*",
+        "domain_object",
+        use="ban",
+    ),
+    # ban only: certainty and quality words said of the estimate
+    _cue(
+        "interval",
+        "reference",
+        r"\beindeutig\w*|\bsicher(e[nmrs]?)?\b|\bmit\s+sicherheit\b|\bgesichert\w*"
+        r"|\bunsicher(e[nmrs]?)?\b|\bgewiss\w*|\bungewiss\b"
+        r"|\beingeschlossen\b|\bschließ\w*\b[^.]*?\bein\b|\bgenau\w*|\bexakt\w*"
+        r"|\bzuverlässig\w*|\bverlässlich\w*|\bbelastbar\w*|\bvertrau\w*",
+        "subject",
         use="ban",
     ),
     _cue(
         "interval",
         "reference",
-        r"\w*intervall\w*|überdeckung\w*|\bspanne\b|bandbreite\w*|streubereich\w*",
+        r"\b\w*intervall\w*|überdeckung\w*|\bspanne\b|bandbreite\w*|streubereich\w*"
+        r"|vertrauensbereich\w*|konfidenz\w*|fehlerbereich\w*|fehlerband\w*|fehlerbalken\w*"
+        r"|ungewissheit\w*|\bzwischen\b[^.]*?\bgrenzen\b"
+        # where the true value lies; "die tatsächliche Festigkeit bestimmen" is no claim
+        r"|\b(wahr|tatsächlich)\w*\s+(wert|druckfestigkeit|festigkeit)\w*\b[^.]*?"
+        r"\b(liegt|liegen|innerhalb|außerhalb|zwischen|eingeschlossen|enthalten|erfasst"
+        r"|abgedeckt|bereich)\w*",
         use="ban",
     ),
     # crack decision: a crack is present
@@ -416,7 +499,8 @@ def _met(cue: _Cue, sentence: str, clause: str, *, ban: bool) -> bool:
                 return False
             continue
         scope = sentence if ban or requirement in _SENTENCE_SCOPE else clause
-        if not _CONTEXT[requirement].search(scope):
+        context = _BAN_CONTEXT.get(requirement, _CONTEXT[requirement]) if ban else None
+        if not (context or _CONTEXT[requirement]).search(scope):
             return False
     return True
 

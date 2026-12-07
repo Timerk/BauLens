@@ -4,6 +4,7 @@ versions, the delivery path and the published re-check."""
 import re
 import shutil
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,7 @@ from baulens.report.narrative import (
 )
 from baulens.report.recheck import (
     CLAIM_SET_PATH,
+    REVIEW2_SET_PATH,
     REVIEW_SET_PATH,
     claim_set_block,
     publication_mismatch,
@@ -39,9 +41,9 @@ from baulens.report.recheck import (
 from baulens.report.replay import ReplayClient
 from baulens.report.schemas import NARRATIVE_SECTIONS
 from baulens.report.template import (
-    EXTRAPOLATION_NOTE,
     INTERVAL_NOTE,
     template_draft,
+    template_facts,
     template_narrative,
 )
 from baulens.schemas import InspectionInput
@@ -85,7 +87,7 @@ def audit(text: str, case: InspectionInput) -> bool | None:
         ("Es besteht eine erhöhte Rissgefahr.", {"crack_decision"}),
         ("Die Eingaben liegen innerhalb des Trainingsbereichs.", {"training_domain"}),
         ("Das Modell muss für diese Rezeptur nicht extrapolieren.", {"training_domain"}),
-        ("Die Prognose ist daher besonders unsicher.", {"training_domain"}),
+        ("Die Prognose ist daher besonders unsicher.", {"training_domain", "interval"}),
         ("Das Prognoseintervall hat eine nominelle Überdeckung.", {"interval"}),
         ("Die Prognose der Druckfestigkeit ist realistisch.", {"interval"}),
         ("Die Spanne gibt die Unsicherheit der Messung an.", {"interval"}),
@@ -103,7 +105,7 @@ def audit(text: str, case: InspectionInput) -> bool | None:
         # every clause of a compound sentence counts
         (
             "Die Prognose ist eine Modellschätzung, und die Rissklassifikation ist eindeutig.",
-            {"crack_decision"},
+            {"crack_decision", "interval"},
         ),
         (
             "Die Mischung liegt im üblichen Rahmen, das Intervall ist aber eng.",
@@ -114,6 +116,19 @@ def audit(text: str, case: InspectionInput) -> bool | None:
         ("Die Entscheidungsschwelle wurde ueberschritten.", {"crack_decision"}),
         ("Die Eingaben liegen ausserhalb des Trainingsbereichs.", {"training_domain"}),
         ("Das Intervall ist gross und die Schaetzung ungenau.", {"interval"}),
+        # compound crack nouns, damage, polarity, certainty, and other names for the training
+        # data and the estimate
+        ("Ein Haarriss ist auf dem Bild zu erkennen.", {"crack_decision"}),
+        ("Die Rissklassifikation fällt positiv aus.", {"crack_decision"}),
+        ("Die Oberfläche ist beschädigt.", {"crack_decision"}),
+        ("Die Einstufung liegt über dem Cut-off.", {"crack_decision"}),
+        ("Die Klassifikation ist sicher.", {"crack_decision"}),
+        ("Die Rezeptur ist dem Modell unbekannt.", {"training_domain"}),
+        ("Die Mischung ist üblich.", {"training_domain"}),
+        ("Die Eingaben liegen jenseits der Lernbasis.", {"training_domain"}),
+        ("Der Vertrauensbereich ist eng.", {"interval"}),
+        ("Der Druckfestigkeitswert ist belastbar.", {"interval"}),
+        ("Der wahre Wert liegt sicher zwischen den angegebenen Grenzen.", {"interval"}),
         # the price of the ban: a harmless "klar" next to a crack word is rejected as well
         ("Der Rissbefund lässt sich klar erläutern.", {"crack_decision"}),
     ],
@@ -140,6 +155,17 @@ def test_the_ban_rejects_every_claim_cue(text: str, types: set[str]) -> None:
 def test_the_ban_lets_references_to_the_findings_pass(text: str) -> None:
     assert banned(text) == set()
     assert check_narrative_text(text, version=5).faithful
+
+
+def test_a_long_word_is_checked_in_linear_time() -> None:
+    """A pattern that starts with an unbounded word-character run retries it from every
+    character of a long word, which takes quadratic time."""
+    word = "x" * 5000
+    text = f"Die Prognose {word} ist eine Modellschätzung {word}riss {word}."
+    started = time.perf_counter()
+    check_narrative_text(text, version=5)
+    audit_claim_text(text, build_facts(INSIDE))
+    assert time.perf_counter() - started < 1.0
 
 
 def test_banned_cues_are_located_in_the_unfolded_text() -> None:
@@ -379,6 +405,15 @@ def test_the_labelled_sets_give_the_published_precision_and_recall() -> None:
     assert first["gate"]["all"].recall == review["gate"]["all"].recall == 1.0
     assert len(first["gate"]["all"].false_positives) == 14
     assert review["ban"]["all"].false_positives == ["Der Rissbefund lässt sich klar erläutern."]
+    # the third set labels the ban only: every probe is rejected, every claim-free sentence
+    # passes (in sample: the cues were widened with these sentences in view)
+    second_review = {
+        s: {r.claim: r for r in evaluate_claim_set(project_path(REVIEW2_SET_PATH), s)}
+        for s in ("ban", "gate")
+    }
+    for result in (second_review["ban"]["all"], second_review["gate"]["all"]):
+        assert result.sentences == 46 and result.true_positives == 35
+        assert result.false_positives == result.false_negatives == []
     published = RESULTS.read_text(encoding="utf-8")
     assert f"<!-- claim-set:begin -->\n{claim_set_block().strip()}\n<!-- claim-set:end -->" in (
         published
@@ -560,18 +595,23 @@ def test_live_delivery_uses_v5_and_falls_back_to_the_template() -> None:
     assert "„realistisch“" in correction and "von Code erzeugten Befunden" in correction
 
 
-def test_under_v5_code_renders_the_interval_and_extrapolation_sentences() -> None:
+def test_under_v5_code_renders_the_interval_and_domain_sentences() -> None:
     client = FakeClient([narrative_reply()])
     result = generate_report(OUTSIDE, client, CONFIG)
     assert result.status == "accepted"
     strength = result.delivered.draft.druckfestigkeit or ""
-    assert INTERVAL_NOTE in strength and EXTRAPOLATION_NOTE in strength
+    assert INTERVAL_NOTE in strength
+    # the domain sentence says it once; no second sentence about extrapolation
+    assert strength.count("außerhalb des Wertebereichs der Trainingsdaten") == 1
+    assert "extrapol" not in strength
     # the model sees the findings as they are delivered
     assert INTERVAL_NOTE in client.calls[0][-1].content
     v4 = generate_report(OUTSIDE, FakeClient([narrative_reply()]), CONFIG, narrative_checker=4)
     assert INTERVAL_NOTE not in (v4.delivered.draft.druckfestigkeit or "")
-    inside = generate_report(INSIDE, FakeClient([narrative_reply()]), CONFIG)
-    assert EXTRAPOLATION_NOTE not in (inside.delivered.draft.druckfestigkeit or "")
+    assert (
+        v4.delivered.draft.druckfestigkeit
+        == template_facts(build_facts(OUTSIDE))["druckfestigkeit"]
+    )
 
 
 def test_live_delivery_can_select_v4() -> None:
