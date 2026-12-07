@@ -1,7 +1,8 @@
 # 0008 Narrative claim ban (narrative checker v5)
 
 Accepted on 2026-12-04. Revised the same day after a code review: the live check changed from
-verifying claims to banning them.
+verifying claims to banning them. Revised on 2026-12-07 after a second review: the ban was
+widened to compound nouns and more words for the same claims.
 
 ## Context
 
@@ -54,20 +55,43 @@ and verification is kept only for describing recorded narratives.
 Narrative checker **v5** is v4 plus a claim ban ([`claims.py`](../../src/baulens/report/claims.py)).
 It runs on the same normalised text as v4.
 
-- **Ban (live).** Cue patterns for the three claim types, plus the nouns they are built on
-  ("Riss", "Schwelle", "Entscheidungsgrenze", training-range nouns, "Intervall",
-  "Überdeckung", "Spanne"), are searched in every sentence as a whole. Context words count
-  anywhere in the sentence. Any match is a violation, reported as `kind: claim`, `status:
+- **Ban (live).** Cue patterns for the three claim types are searched in every sentence as a
+  whole, together with the words these claims are built on:
+  - every noun ending in "-riss", "-risse", "-risses" or "-rissen", so compounds such as
+    "Haarriss", "Netzrisse" and "Oberflächenriss" are covered, plus "Fissur", "Schwelle",
+    "Entscheidungsgrenze", "Cut-off" and damage words ("beschädigt", "Schaden",
+    "Schädigung");
+  - the nouns for the training range and the learned data ("Trainingsdaten", "Lerndaten",
+    "Ausreißer");
+  - "Intervall", "Überdeckung", "Spanne", "Vertrauensbereich", "Fehlerbereich" and
+    "Ungewissheit".
+
+  Words that are claims only in context count when the sentence has such context: "positiv",
+  "sicher", "zuverlässig", "eindeutig" or "jenseits" next to a word for the image
+  classification ("Klassifikation", "Einstufung", "Bildprüfung", "Aufnahme", "Befund");
+  "unbekannt", "neu", "üblich", "gängig", "repräsentativ" or "abgedeckt" next to the inputs or
+  the model; "sicher", "exakt", "belastbar" or "eingeschlossen" next to the estimate or the
+  strength value. For the ban, context is read more widely than for the audit. Context words
+  count anywhere in the sentence. Nouns that only name a code-rendered finding
+  ("Rissbefund", "Rissklassifikation") are not banned, so the prompt's caveats pass. Any
+  match is a violation, reported as `kind: claim`, `status:
   restated`, with the claim type as `value`. Polarity, hedges, negation and truth are
   ignored, and conditions and questions are not exempt. ß and umlauts are folded ("Riß",
   "ueber"). Ambiguity resolves toward rejection: for example, "klar" next to a crack word is
   rejected even in "lässt sich klar erläutern".
 - **Code states the facts.** The findings already render the decision, the side of the
   threshold, the near-threshold note, the domain statement and the interval with its nominal
-  coverage. Under v5 the strength finding also carries two fixed sentences: one says the
-  nominal coverage is no guarantee and the true value can lie outside the interval, the
-  other says the model extrapolates (outside the training range only). The prompt shows the
-  findings as delivered. Replays and `report compare` (v4) are unaffected.
+  coverage. Under v5 the strength finding also carries a fixed caveat: the nominal coverage
+  is no guarantee, and the true value can lie outside the interval. The prompt shows the
+  findings as delivered. Replays and `report compare` (v4) are unaffected. The first
+  revision added a second fixed sentence, "Für diese Eingaben extrapoliert das Modell.",
+  outside the training range. It repeated the domain sentence and was removed.
+- **Template wording is not verified either.** Outside the training range the domain
+  sentence of the finding reads "…; die Prognose ist daher besonders unsicher". That causal
+  statement is template wording kept from v4, not a measured result. The audit would treat
+  the same sentence from a model as unverifiable, because the out-of-range flag does not
+  measure the uncertainty. The recorded prompts and the v4 tables depend on this wording, so
+  it is unchanged.
 - **Audit (post hoc only).** The clause-level verification remains as a separate claim audit
   for the results page, with the review's cheap fixes:
   - a strict "über"/"überschritten" and a non-strict "erreicht";
@@ -86,9 +110,15 @@ It runs on the same normalised text as v4.
 
 - `check_narrative_text` and `check_narrative` take `version` (default 4); the v4 code path
   is unchanged. v5 needs no fact sheet.
-- `report compare` always scores with v4 (`COMPARISON_NARRATIVE_CHECKER`), live or replay. The
-  published GPU and laptop tables, figures and replay files re-score byte-identically. A test
-  replays both runs into a copy of the results page and compares bytes.
+- `report compare` always scores with v4 (`COMPARISON_NARRATIVE_CHECKER`), live or replay.
+  The published GPU and laptop tables and replay files re-score byte-identically on every
+  platform. A smoke test replays both runs into a copy of the results page and compares
+  its bytes by digest.
+- The comparison figures are byte-identical only on the platform that rendered them
+  (Windows); Agg and zlib output differs elsewhere. On every platform the test checks the
+  figure structurally: the plotting call must receive exactly the metrics, subtitle and
+  CPU-only flag recorded in `comparison.json`. On Windows a second test also compares the
+  PNG digests.
 - No generation is scored under v5. `baulens report recheck` applies v5 and the audit
   offline to the recorded final narratives that v4 accepted and writes a separately labelled
   section of [`docs/results/report.md`](../results/report.md). It writes the page only when
@@ -113,15 +143,21 @@ It runs on the same normalised text as v4.
   hand review found risk or prediction-quality problems. It keeps both narratives the review
   found free of problems. It misses one case whose only problem is a reference to an analysis
   the case does not have, which is outside the three claim types. On the GPU recording it
-  rejects 21 of 55, including three near-threshold statements that the audit verifies as
-  true.
-- Two labelled sets are reported on the results page: the development set written from the
-  claim definitions before the first checker, and a second set holding the review's
-  adversarial probes and the ban semantics, written before the rework. Neither is held out;
-  the rules were written with both in view.
+  rejects 29 of 55 (21 before the widening). These include three near-threshold statements
+  that the audit verifies as true, and about four claim-free caveats or recommendations that
+  only the widened ban rejects.
+- Three labelled sets are reported on the results page, and none is held out; the rules
+  were written with all three in view:
+  - the development set, written from the claim definitions before the first checker;
+  - a second set with the first review's adversarial probes and the ban semantics, written
+    before the rework;
+  - a third set with the second review's 35 probes and 11 claim-free sentences, committed
+    before the widening and labelled for the ban only. The reworked ban caught none of its
+    probes.
 - The ban rejects correct and harmless sentences by design, so live acceptance under v5 will
   be lower than under v4. No new generation was scored to measure it.
 - Limits: rule-based, German only, three claim types. A claim phrased outside the cues
-  passes the ban. The claim lexicon was written after reading the recorded replies. Verdicts
+  passes the ban. English words in the German prose are not matched ("Ein crack ist
+  sichtbar" passes). The claim lexicon was written after reading the recorded replies. Verdicts
   on safety, references to absent analyses outside these claims, and unsuitable
   recommendations are still left to the engineer's review that the disclaimer requires.
