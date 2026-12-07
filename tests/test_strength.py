@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import yaml
+from digests import digest
 from sklearn.dummy import DummyRegressor
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.pipeline import Pipeline
@@ -255,7 +256,7 @@ def test_failed_refit_preserves_old_bundle_and_mixed_sidecars_are_rejected(
     original_id = json.loads(original_pointer)["generations"][0]
     generations = model_dir / "generations"
     previous = generations / original_id
-    published = {name: (previous / name).read_bytes() for name in (*FIT_FILES, MANIFEST_PATH)}
+    published = {name: digest(previous / name) for name in (*FIT_FILES, MANIFEST_PATH)}
     monkeypatch.setattr("baulens.strength.training.FAMILIES", ("Linear",))
 
     def failed_dump(artifact: FittedStrength, destination: Path, **kwargs: object) -> None:
@@ -268,7 +269,7 @@ def test_failed_refit_preserves_old_bundle_and_mixed_sidecars_are_rejected(
         patch.setattr("baulens.strength.training.joblib.dump", failed_dump)
         with pytest.raises(OSError, match="simulated joblib dump failure"):
             train(isolated_settings)
-    assert published == {name: (previous / name).read_bytes() for name in published}
+    assert published == {name: digest(previous / name) for name in published}
     assert pointer.read_bytes() == original_pointer
 
     replace = Path.replace
@@ -291,7 +292,7 @@ def test_failed_refit_preserves_old_bundle_and_mixed_sidecars_are_rejected(
             train(isolated_settings)
 
     assert pointer.read_bytes() == original_pointer
-    assert published == {name: (previous / name).read_bytes() for name in published}
+    assert published == {name: digest(previous / name) for name in published}
     assert {path.name for path in generations.iterdir()} == {original_id}
     rows, _ = prepare_data(project_path(isolated_settings.data_path))
     mix = ConcreteMix.model_validate(rows.loc[0, list(RAW_FEATURES)].to_dict())
@@ -375,9 +376,13 @@ def test_loads_existing_strength_layout(
         )
         resolved, verified = read_generation(model_dir, FIT_FILES)
         assert resolved == directory
-        assert verified == {path.name: path.read_bytes() for path in files}
+        assert {name: digest(data) for name, data in verified.items()} == {
+            path.name: digest(path) for path in files
+        }
 
-    assert read_fit_files(model_dir, FIT_FILES) == {path.name: path.read_bytes() for path in files}
+    assert {name: digest(data) for name, data in read_fit_files(model_dir, FIT_FILES).items()} == {
+        path.name: digest(path) for path in files
+    }
     mix = ConcreteMix.model_validate(inputs.iloc[0].to_dict())
     prediction = StrengthPredictor.load(model_dir).predict(mix)
     assert prediction.model_version == "existing-fit"

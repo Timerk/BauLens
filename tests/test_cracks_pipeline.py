@@ -16,6 +16,7 @@ import pandas as pd
 import pytest
 import torch
 import yaml
+from digests import digest
 from filelock import FileLock, Timeout
 from PIL import Image
 from typer.testing import CliRunner
@@ -251,7 +252,7 @@ def test_model_bundle_round_trip(smoke_run: SmokeRun, tmp_path: Path) -> None:
         path.name for path in original.directory.iterdir()
     }
     for path in installed.iterdir():
-        assert path.read_bytes() == (original.directory / path.name).read_bytes()
+        assert digest(path) == digest(original.directory / path.name)
     image_path = next((smoke_run.data_dir / "Positive").glob("*.jpg"))
     with Image.open(image_path) as image:
         source_model = CrackClassifier.load(smoke_run.model_dir, "onnx")
@@ -329,7 +330,7 @@ def test_sanitize_existing_generation_preserves_graph_weights_and_test_predictio
     assert result.exit_code == 0, (result.output, result.exception)
     clean = load_published(model_dir, require_onnx=True)
     assert clean.directory != old_dir
-    assert (old_dir / "model.onnx").read_bytes() == old_graph
+    assert digest(old_dir / "model.onnx") == digest(old_graph)
     assert clean.weights == original.weights
     assert clean.onnx == original.onnx
     assert clean.metadata.onnx["derived_from_generation"] == old_dir.name
@@ -555,7 +556,7 @@ def test_resumable_training_matches_uninterrupted_run(
     monkeypatch.setattr(train_module, "_save_checkpoint", capture_checkpoint)
     with pytest.raises(InterruptedError, match="simulated interruption"):
         train_module.train(config)
-    assert checkpoint.read_bytes() == original
+    assert digest(checkpoint) == digest(original)
     state: train_module.Checkpoint = torch.load(io.BytesIO(original), weights_only=True)
 
     with FileLock(str(config.artifacts_dir / ".cracks-training.lock")), pytest.raises(Timeout):

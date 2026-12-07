@@ -3,20 +3,26 @@ versions, the delivery path and the published re-check."""
 
 import re
 import shutil
+import sys
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
+from digests import digest
 from report_helpers import crack_case, narrative_reply, strength_case
 
 from baulens.config import ReportConfig, load_config
 from baulens.paths import project_path
+from baulens.report import compare
 from baulens.report.cases import load_cases
 from baulens.report.claims import audit_claims, extract_claims, find_banned
 from baulens.report.clients import FakeClient
-from baulens.report.compare import run_comparison
+from baulens.report.compare import RECORDING_MANIFEST, RecordedComparison, run_comparison
 from baulens.report.facts import build_facts
 from baulens.report.generate import generate_report, narrative_checker_for
 from baulens.report.labelled import evaluate_claim_set
+from baulens.report.metrics import ModelMetrics
 from baulens.report.narrative import (
     audit_claim_text,
     ban_claim_text,
@@ -382,17 +388,23 @@ def test_the_labelled_sets_give_the_published_precision_and_recall() -> None:
 # --- the published runs ----------------------------------------------------------------------
 
 
-@pytest.mark.smoke
-@pytest.mark.parametrize("config_path", ["configs/report.yaml", "configs/report_gpu.yaml"])
-def test_published_replays_rescore_to_the_identical_v4_tables(
-    tmp_path: Path, config_path: str
-) -> None:
+def _recorded(config: ReportConfig) -> RecordedComparison:
+    path = project_path(config.replay_dir) / RECORDING_MANIFEST
+    return RecordedComparison.model_validate_json(path.read_bytes())
+
+
+def _replay_published(
+    tmp_path: Path, config_path: str, monkeypatch: pytest.MonkeyPatch
+) -> tuple[ReportConfig, Path, dict[str, Any]]:
+    """Re-score a published run from its replays into ``tmp_path``.
+
+    Returns the config, the re-rendered results page and the arguments of the figure call.
+    The figure is still rendered, to ``tmp_path/figures``.
+    """
     config = load_config(Path(config_path), ReportConfig)
     assert config.results_doc is not None and config.figures_dir is not None
-    published_doc = project_path(config.results_doc)
-    published_figure = project_path(config.figures_dir) / "model_comparison.png"
     doc = tmp_path / "report.md"
-    shutil.copyfile(published_doc, doc)
+    shutil.copyfile(project_path(config.results_doc), doc)
     local = config.model_copy(
         update={
             "results_doc": doc,
@@ -400,6 +412,16 @@ def test_published_replays_rescore_to_the_identical_v4_tables(
             "artifacts_dir": tmp_path / "artifacts",
         }
     )
+    captured: dict[str, Any] = {}
+    render = compare.save_figure
+
+    def capture(
+        rows: Sequence[ModelMetrics], path: Path, *, subtitle: str, cpu_only: bool = False
+    ) -> None:
+        captured.update(rows=list(rows), subtitle=subtitle, cpu_only=cpu_only)
+        render(rows, path, subtitle=subtitle, cpu_only=cpu_only)
+
+    monkeypatch.setattr(compare, "save_figure", capture)
     replays = project_path(config.replay_dir)
     run = run_comparison(
         local,
@@ -409,10 +431,49 @@ def test_published_replays_rescore_to_the_identical_v4_tables(
         record_replays=False,
     )
     assert all(row.replay_misses == 0 for row in run.metrics)
-    assert doc.read_bytes() == published_doc.read_bytes()
-    assert (tmp_path / "figures" / "model_comparison.png").read_bytes() == (
-        published_figure.read_bytes()
-    )
+    return config, doc, captured
+
+
+@pytest.mark.smoke
+@pytest.mark.parametrize("config_path", ["configs/report.yaml", "configs/report_gpu.yaml"])
+def test_published_replays_rescore_to_the_identical_v4_tables(
+    tmp_path: Path, config_path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, doc, captured = _replay_published(tmp_path, config_path, monkeypatch)
+    assert config.results_doc is not None
+    # the page byte for byte, compared by digest so that a failure is not diffed in full
+    assert digest(doc) == digest(project_path(config.results_doc))
+    # the figure is drawn from exactly the published metrics, on every platform
+    recorded = _recorded(config)
+    info, legacy = recorded.info, recorded.legacy_laptop
+    if legacy:
+        rows = [row for row in recorded.metrics if row.mode != "free"]
+        subtitle = (
+            f"{info.cases} synthetic cases \u00b7 checker detections, not proofs \u00b7 "
+            f"temperature {config.temperature}, seed {config.seed} \u00b7 CPU only"
+        )
+    else:
+        rows = recorded.metrics
+        subtitle = (
+            f"{info.cases} synthetic cases \u00b7 checker v{info.checker_version} \u00b7 "
+            f"temperature {config.temperature}, seed {config.seed}"
+        )
+    assert captured == {"rows": rows, "subtitle": subtitle, "cpu_only": legacy}
+
+
+@pytest.mark.smoke
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="committed report figures are rendered on Windows; Agg/zlib output differs by platform",
+)
+@pytest.mark.parametrize("config_path", ["configs/report.yaml", "configs/report_gpu.yaml"])
+def test_published_figures_rerender_identically_on_windows(
+    tmp_path: Path, config_path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, _, _ = _replay_published(tmp_path, config_path, monkeypatch)
+    assert config.figures_dir is not None
+    published = project_path(config.figures_dir) / compare.FIGURE_NAME
+    assert digest(tmp_path / "figures" / compare.FIGURE_NAME) == digest(published)
 
 
 @pytest.mark.smoke
@@ -425,10 +486,14 @@ def test_importing_the_crack_figures_leaves_the_report_figure_unchanged(tmp_path
 
     import baulens.cracks.figures as crack_figures
 
+    rows = _recorded(CONFIG).metrics
+    before_figure, after_figure = tmp_path / "before.png", tmp_path / "after.png"
+    compare.save_figure(rows, before_figure, subtitle="import order")
     before = dict(mpl.rcParams)
     importlib.reload(crack_figures)  # runs the module's import-time code again
     assert dict(mpl.rcParams) == before
-    test_published_replays_rescore_to_the_identical_v4_tables(tmp_path, "configs/report.yaml")
+    compare.save_figure(rows, after_figure, subtitle="import order")
+    assert digest(after_figure) == digest(before_figure)
 
 
 @pytest.mark.smoke

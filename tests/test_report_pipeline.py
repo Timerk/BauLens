@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from digests import digest
 from report_helpers import NARRATIVE, both_case, crack_case, narrative_reply, template_reply
 from typer.testing import CliRunner
 
@@ -432,7 +433,7 @@ def test_compare_from_replay_uses_the_recorded_replies(tmp_path: Path) -> None:
     assert summary["recording_info"]["finished_at"] == live_run.info.finished_at
     assert replayed.metrics == live_run.metrics
     assert doc.read_bytes() == live
-    assert figure.read_bytes() == live_figure
+    assert digest(figure) == digest(live_figure)
 
 
 @pytest.mark.smoke
@@ -526,7 +527,7 @@ def test_cli_limited_live_run_keeps_other_recordings(
         line for line in original.splitlines() if json.loads(line)["case_id"] == other
     ]
     assert doc.read_bytes() == published
-    assert figure.read_bytes() == original_figure
+    assert digest(figure) == digest(original_figure)
 
 
 @pytest.mark.smoke
@@ -579,20 +580,20 @@ def test_second_replay_write_failure_preserves_entire_publication(
         figure,
         *Path(live.run_dir).iterdir(),
     ]
-    before = {path: path.read_bytes() for path in paths}
+    before = {path: digest(path) for path in paths}
     first, second = paths[:2]
     real_replace = Path.replace
     real_merge = compare.merge_records
 
     def replace(incoming: Path, target: Path) -> Path:
         if target == second:
-            assert first.read_bytes() != before[first]
+            assert digest(first) != before[first]
             raise PermissionError("second replay replacement failed")
         return real_replace(incoming, target)
 
     def merge(*args: object, **kwargs: object) -> None:
         if kwargs["previous"] == second:
-            assert first.read_bytes() == before[first]
+            assert digest(first) == before[first]
             raise PermissionError("second replay staging failed")
         real_merge(*args, **kwargs)  # type: ignore[arg-type]
 
@@ -609,7 +610,7 @@ def test_second_replay_write_failure_preserves_entire_publication(
                     [narrative_reply(empfehlung="Eine Materialprüfung ist sinnvoll.")], model=model
                 ),
             )
-    assert {path: path.read_bytes() for path in paths} == before
+    assert {path: digest(path) for path in paths} == before
     doc.write_text(placeholder, encoding="utf-8")
     figure.unlink()
     run_comparison(
@@ -619,8 +620,8 @@ def test_second_replay_write_failure_preserves_entire_publication(
         source="replay",
         record_replays=False,
     )
-    assert doc.read_bytes() == before[doc]
-    assert figure.read_bytes() == before[figure]
+    assert digest(doc) == before[doc]
+    assert digest(figure) == before[figure]
 
 
 @pytest.mark.smoke
