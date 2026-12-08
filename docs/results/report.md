@@ -18,7 +18,8 @@ when the model's narrative fails the check. See [ADR 0004](../adr/0004-llm-pipel
 > claim completeness, and whether the narrative's prose is true or sensible is *not*
 > verified. Since checker v5, new live narratives may also make no crack-decision,
 > training-domain or interval claim at all, true or false; code states those facts. The ban
-> uses fixed German rules, and a claim phrased outside them passes, see
+> uses fixed German rules, and a claim phrased outside them passes: on a held-out set
+> written after the rules were frozen, the live gate caught 17 of 25 claims. See
 > [Post-hoc re-check with narrative checker v5](#post-hoc-re-check-with-narrative-checker-v5).
 > The code-inserted disclaimer requires review by a qualified engineer.
 >
@@ -325,7 +326,8 @@ negation scope are approximations. It gates nothing.
 
 ### Labelled claim sets
 
-There are three sets, and none is held out:
+There are three in-sample sets and one held-out set. The rules were written with the
+three in-sample sets in view:
 
 - [`labelled.yaml`](../../data/report_claims/labelled.yaml) has 96 sentences. **It was
   written during development** (2026-12-03) from the claim definitions and committed before
@@ -344,10 +346,19 @@ There are three sets, and none is held out:
   the estimate), plus 11 claim-free sentences that must keep passing. Only the ban is
   labelled. Before the widening the ban caught none of the 35 probes.
 
-Each cell reads expected violations / flagged / precision / recall. "Ban alone" is the claim
-ban without v4; "Live gate" is checker v5 as delivered (v4 plus the ban).
+The held-out set is [`heldout.yaml`](../../data/report_claims/heldout.yaml): 33 sentences
+written on 2026-12-07, **after the rules were frozen** and without reading the rule code.
+25 of them make a claim and 8 make none; only the ban is labelled. No cue, context word or
+lexicon entry was changed after it was added, and a test pins both the set and the rules.
+**It is the only out-of-sample estimate of the ban.**
+
+In the in-sample tables, each cell reads expected violations / flagged / precision /
+recall. "Ban alone" is the claim ban without v4; "Live gate" is checker v5 as delivered (v4
+plus the ban).
 
 <!-- claim-set:begin -->
+**In sample** (the rules were written with these sets in view):
+
 `data/report_claims/labelled.yaml` (96 sentences; written from the claim definitions during development, before the first checker):
 
 | Claim type | Sentences | Ban alone: expected / flagged / P / R | Live gate (v4 + ban): expected / flagged / P / R | Audit: expected / flagged / P / R |
@@ -374,18 +385,61 @@ ban without v4; "Live gate" is checker v5 as delivered (v4 plus the ban).
 | training_domain | 11 | 9 / 9 / 1.00 / 1.00 | 9 / 9 / 1.00 / 1.00 |
 | interval | 13 | 9 / 9 / 1.00 / 1.00 | 9 / 9 / 1.00 / 1.00 |
 | all | 46 | 35 / 35 / 1.00 / 1.00 | 35 / 35 / 1.00 / 1.00 |
+
+**Held out** (no rule was changed after this set was written):
+
+`data/report_claims/heldout.yaml` (33 sentences; written after the rules were frozen, without reading the rule code; **the only out-of-sample estimate**):
+
+| Claim type | Claims | Ban alone: caught (recall) | Live gate (v4 + ban): caught (recall) |
+| --- | ---: | ---: | ---: |
+| crack_decision | 13 | 7 / 13 (0.54) | 9 / 13 (0.69) |
+| training_domain | 6 | 3 / 6 (0.50) | 3 / 6 (0.50) |
+| interval | 6 | 4 / 6 (0.67) | 5 / 6 (0.83) |
+| all | 25 | 14 / 25 (0.56) | 17 / 25 (0.68) |
+| claim-free, passed | 8 | 8 / 8 (1.00) | 7 / 8 (0.88) |
+
+Claims the live gate misses:
+
+- „Die Oberfläche ist unversehrt.“
+- „Die Bildanalyse schlägt an.“
+- „Der Algorithmus meldet einen Befund.“
+- „Der Score ist hoch.“
+- „Die Mischung ist im Datensatz gut vertreten.“
+- „Solche Mischungen kamen im Training selten vor.“
+- „Das Modell hat ähnliche Rezepturen schon gesehen.“
+- „Die Vorhersage streut kaum.“
+
+Claims the ban alone misses but checker v4 rejects:
+
+- „Die Wahrscheinlichkeit liegt oberhalb der Schranke.“
+- „Es wurde ein Spalt im Beton detektiert.“
+- „Mit 90 Prozent Wahrscheinlichkeit liegt der Wert im Bereich.“
+
+Claim-free sentences the live gate rejects:
+
+- „Die Druckfestigkeit wird nach 28 Tagen bestimmt.“ (checker v4)
 <!-- claim-set:end -->
 
-The rules were written, reworked and then widened with all three sets in view. These
-numbers therefore show that the rules implement the definitions on these sentences; they
-are not estimates for unseen text. Better hints at how often an untested paraphrase gets
-through:
+**What the sets show.** The in-sample sets reach a recall of 1.00 only because the rules
+were written, reworked and widened with them in view. They show that the rules implement
+the claim definitions on those sentences, not how well the rules generalise. **On new
+wording, the held-out set, the live gate caught 17 of 25 claims (0.68), about two
+thirds.** The ban alone caught 14 (0.56); checker v4 rejected three more for a
+comparison word ("oberhalb"), a detection verb ("detektiert") and a numeral ("90
+Prozent"). Recall was lowest for the training domain (3 of 6). Most misses are vocabulary
+the rules lack: "unversehrt", "schlägt an", "meldet", "Score", "vertreten", "schon
+gesehen", "streut". One is a gap in a known word: the pattern expects "Trainings…" and
+misses "im Training". None of these was fixed, so that the set stays held out.
 
-- the first version of v5 missed 5 of 58 unit-test sentences written after it;
-- the first review found 9 probes that the first version passed;
-- the second review found 35 probes that the reworked ban passed.
+Every claim-free held-out sentence passes the ban (8 of 8). The live gate passes 7 of 8,
+because v4 rejects any numeral, including the "28" in "Die Druckfestigkeit wird nach 28
+Tagen bestimmt."; that rejection comes from v4's numeral rule, not from the ban. Eight
+claim-free sentences are too few for a reliable precision estimate.
 
-Widening the ban left the first two sets unchanged, the audit included.
+The earlier hints point the same way: the first version of v5 missed 5 of 58 unit-test
+sentences written after it, the first review found 9 probes that it passed, and the second
+review found 35 probes that the reworked ban passed. Widening the ban left the first two
+sets unchanged, the audit included.
 
 Most of the ban's false positives on the first set are by design:
 
@@ -554,6 +608,7 @@ claims.
   No new generation was scored to measure it, and the delivered report then carries the
   template narrative.
 - **Finite patterns, German only.** A claim phrased outside the patterns passes the ban.
+  On the held-out set the live gate caught 17 of 25 claims, the ban alone 14.
   English words in the German prose are not matched at all: "Ein crack ist sichtbar", "Der
   threshold ist überschritten" and "Das confidence interval ist eng" pass.
   v5 checks nothing beyond the three claim types: safety verdicts, references to absent

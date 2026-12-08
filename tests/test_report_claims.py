@@ -32,6 +32,7 @@ from baulens.report.narrative import (
 )
 from baulens.report.recheck import (
     CLAIM_SET_PATH,
+    HELDOUT_SET_PATH,
     REVIEW2_SET_PATH,
     REVIEW_SET_PATH,
     claim_set_block,
@@ -418,6 +419,66 @@ def test_the_labelled_sets_give_the_published_precision_and_recall() -> None:
     assert f"<!-- claim-set:begin -->\n{claim_set_block().strip()}\n<!-- claim-set:end -->" in (
         published
     )
+
+
+# --- the held-out set ------------------------------------------------------------------------
+#
+# heldout.yaml was written after the rules were frozen at 3ee2948, without reading the rule
+# code. Its results are the only out-of-sample estimate of the ban. DO NOT TUNE THE RULES ON
+# IT: both the set and the rules are pinned below. If the rules change for another reason,
+# update RULES_SHA256 only together with the results page and ADR 0008, which must then say
+# that the held-out numbers are no longer out of sample.
+
+HELDOUT_SHA256 = "75dafe20189aa6ac536c95e3cffe592bd6eb352bc13597aa1197273af132b032"
+RULES_SHA256 = "aea44c1758b1482c740a554e9bbec06cf50af6ed3532e0b332e34c2af4dac65a"
+
+
+def _rules_digest() -> str:
+    from baulens.report import claims
+
+    rules = [
+        (cue.type, cue.kind, cue.pattern.pattern, cue.requires, cue.hedged, cue.use)
+        for cue in claims._CUES
+    ]
+    contexts = [
+        (name, pattern.pattern)
+        for table in (claims._CONTEXT, claims._BAN_CONTEXT)
+        for name, pattern in table.items()
+    ]
+    return digest(repr((rules, contexts)).encode("utf-8"))
+
+
+def test_the_heldout_set_and_the_rules_are_pinned() -> None:
+    text = project_path(HELDOUT_SET_PATH).read_bytes().replace(b"\r\n", b"\n")
+    assert digest(text) == HELDOUT_SHA256, "the held-out set must not be edited"
+    assert _rules_digest() == RULES_SHA256, (
+        "the claim rules changed after the held-out set was written; its results are no "
+        "longer out of sample (see the comment above)"
+    )
+
+
+def test_the_heldout_set_gives_the_published_out_of_sample_results() -> None:
+    path = project_path(HELDOUT_SET_PATH)
+    ban = {r.claim: r for r in evaluate_claim_set(path, "ban")}
+    gate = {r.claim: r for r in evaluate_claim_set(path, "gate")}
+    caught = {claim: (ban[claim].true_positives, gate[claim].true_positives) for claim in ban}
+    assert caught == {
+        "crack_decision": (7, 9),
+        "training_domain": (3, 3),
+        "interval": (4, 5),
+        "all": (14, 17),
+    }
+    assert ban["all"].sentences == 33
+    # checker v4 adds the comparison word, the detection verb and the numeral
+    assert set(ban["all"].false_negatives) - set(gate["all"].false_negatives) == {
+        "Die Wahrscheinlichkeit liegt oberhalb der Schranke.",
+        "Es wurde ein Spalt im Beton detektiert.",
+        "Mit 90 Prozent Wahrscheinlichkeit liegt der Wert im Bereich.",
+    }
+    # every claim-free sentence passes the ban; v4 rejects the one with a numeral
+    assert ban["all"].false_positives == []
+    assert gate["all"].false_positives == ["Die Druckfestigkeit wird nach 28 Tagen bestimmt."]
+    assert "**the only out-of-sample estimate**" in claim_set_block()
 
 
 # --- the published runs ----------------------------------------------------------------------

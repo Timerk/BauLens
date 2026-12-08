@@ -2,7 +2,9 @@
 
 Accepted on 2026-12-04. Revised the same day after a code review: the live check changed from
 verifying claims to banning them. Revised on 2026-12-07 after a second review: the ban was
-widened to compound nouns and more words for the same claims.
+widened to compound nouns and more words for the same claims. A held-out set, written after
+the rules were frozen, was then added as the only out-of-sample estimate; no rule was
+changed after it.
 
 ## Context
 
@@ -146,14 +148,34 @@ It runs on the same normalised text as v4.
   rejects 29 of 55 (21 before the widening). These include three near-threshold statements
   that the audit verifies as true, and about four claim-free caveats or recommendations that
   only the widened ban rejects.
-- Three labelled sets are reported on the results page, and none is held out; the rules
-  were written with all three in view:
+- Four labelled sets are reported on the results page. Three are in sample; the rules were
+  written with them in view:
   - the development set, written from the claim definitions before the first checker;
   - a second set with the first review's adversarial probes and the ban semantics, written
     before the rework;
   - a third set with the second review's 35 probes and 11 claim-free sentences, committed
     before the widening and labelled for the ban only. The reworked ban caught none of its
     probes.
+
+  On these sets recall is 1.00 only because the rules were fitted to them.
+- **The only out-of-sample estimate** is the held-out set `heldout.yaml`: 33 sentences
+  written after the rules were frozen at 3ee2948, without reading the rule code. It has 25
+  claims and 8 claim-free sentences.
+
+  | Claim type | Claims | Ban alone | Live gate (v4 + ban) |
+  | --- | ---: | ---: | ---: |
+  | crack_decision | 13 | 7 (0.54) | 9 (0.69) |
+  | training_domain | 6 | 3 (0.50) | 3 (0.50) |
+  | interval | 6 | 4 (0.67) | 5 (0.83) |
+  | all claims | 25 | 14 (0.56) | 17 (0.68) |
+  | claim-free, passed | 8 | 8 (1.00) | 7 (0.88) |
+
+  On new wording, the live gate caught about two thirds of the claims. v4 rejects three
+  claims the ban misses: "oberhalb der Schranke", "Spalt … detektiert" and "90 Prozent". The
+  one claim-free sentence the gate rejects ("nach 28 Tagen") fails v4's numeral rule, not
+  the ban. The page lists the eight missed claims verbatim. No rule was changed after the set
+  was added, and a test pins both the set and a digest of the rules; changing the rules
+  makes these numbers in-sample, and the page must then say so.
 - The ban rejects correct and harmless sentences by design, so live acceptance under v5 will
   be lower than under v4. No new generation was scored to measure it.
 - Limits: rule-based, German only, three claim types. A claim phrased outside the cues

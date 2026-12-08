@@ -52,6 +52,9 @@ from baulens.schemas import InspectionInput
 CLAIM_SET_PATH = Path("data/report_claims/labelled.yaml")
 REVIEW_SET_PATH = Path("data/report_claims/review_round1.yaml")
 REVIEW2_SET_PATH = Path("data/report_claims/review_round2.yaml")
+# Written after the rules were frozen. Never tune a cue, context pattern or lexicon on it:
+# its results are the only out-of-sample estimate, and a test pins its digest.
+HELDOUT_SET_PATH = Path("data/report_claims/heldout.yaml")
 _CLAIM_TYPE: dict[str, ClaimType] = {name: name for name in CLAIM_TYPES}
 
 
@@ -248,15 +251,63 @@ CLAIM_SETS: tuple[tuple[Path, str, tuple[ClaimSemantics, ...]], ...] = (
 )
 
 
+def _rate(hits: int, total: int) -> str:
+    return f"{hits} / {total} ({hits / total:.2f})" if total else "0 / 0"
+
+
+def heldout_block(path: Path = HELDOUT_SET_PATH) -> str:
+    """Recall per claim type and the clean pass rate on the held-out set, ban and live gate,
+    with every missed claim and every rejected claim-free sentence verbatim."""
+    full = project_path(path)
+    data = load_claim_set(full)
+    ban = {row.claim: row for row in evaluate_claim_set(full, "ban")}
+    gate = {row.claim: row for row in evaluate_claim_set(full, "gate")}
+    clean = sum(not s.violation("ban") for s in data.sentences)
+    lines = [
+        f"`{path.as_posix()}` ({len(data.sentences)} sentences; written after the rules were "
+        "frozen, without reading the rule code; **the only out-of-sample estimate**):",
+        "",
+        "| Claim type | Claims | Ban alone: caught (recall) | Live gate (v4 + ban): caught "
+        "(recall) |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for claim, row in ban.items():  # the claim types, then "all"
+        positives = row.true_positives + len(row.false_negatives)
+        lines.append(
+            f"| {claim} | {positives} | {_rate(row.true_positives, positives)} | "
+            f"{_rate(gate[claim].true_positives, positives)} |"
+        )
+    lines.append(
+        f"| claim-free, passed | {clean} | "
+        f"{_rate(clean - len(ban['all'].false_positives), clean)} | "
+        f"{_rate(clean - len(gate['all'].false_positives), clean)} |"
+    )
+    missed_by_gate = gate["all"].false_negatives
+    lines += ["", "Claims the live gate misses:", ""]
+    lines += [f"- „{text}“" for text in missed_by_gate]
+    lines += ["", "Claims the ban alone misses but checker v4 rejects:", ""]
+    lines += [f"- „{text}“" for text in ban["all"].false_negatives if text not in missed_by_gate]
+    if gate["all"].false_positives:
+        lines += ["", "Claim-free sentences the live gate rejects:", ""]
+        lines += [
+            f"- „{text}“ ({'ban' if text in ban['all'].false_positives else 'checker v4'})"
+            for text in gate["all"].false_positives
+        ]
+    return "\n".join(lines) + "\n"
+
+
 def claim_set_block() -> str:
-    """Precision and recall of the ban, the live gate and the audit on the labelled sets."""
-    parts = []
+    """Precision and recall of the ban, the live gate and the audit on the in-sample labelled
+    sets, then the held-out set."""
+    parts = ["**In sample** (the rules were written with these sets in view):\n"]
     for path, title, semantics in CLAIM_SETS:
         full = project_path(path)
         results = {name: evaluate_claim_set(full, name) for name in semantics}
         count = len(load_claim_set(full).sentences)
         parts.append(f"`{path.as_posix()}` ({count} sentences; {title}):\n")
         parts.append(claim_set_summary(results))
+    parts.append("**Held out** (no rule was changed after this set was written):\n")
+    parts.append(heldout_block())
     return "\n".join(parts)
 
 
