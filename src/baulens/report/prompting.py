@@ -106,13 +106,17 @@ def draft_schema(sheet: FactSheet, mode: Mode = "free") -> dict[str, Any]:
     }
 
 
-def _findings_text(sheet: FactSheet) -> str:
+def _findings_text(sheet: FactSheet, claim_notes: bool) -> str:
     return "\n\n".join(
-        f"{SECTION_TITLES[name]}: {text}" for name, text in template_facts(sheet).items()
+        f"{SECTION_TITLES[name]}: {text}"
+        for name, text in template_facts(sheet, claim_notes=claim_notes).items()
     )
 
 
-def initial_messages(sheet: FactSheet, prompt: PromptTemplate) -> list[ChatMessage]:
+def initial_messages(
+    sheet: FactSheet, prompt: PromptTemplate, *, claim_notes: bool = False
+) -> list[ChatMessage]:
+    """The first request; ``claim_notes`` shows the findings as checker v5 delivers them."""
     names = required_sections(sheet, prompt.mode)
     sections = "\n".join(f"- {name}: {prompt.sections[name]}" for name in names)
     if sheet.case.strength is not None and prompt.mode == "free":
@@ -120,7 +124,7 @@ def initial_messages(sheet: FactSheet, prompt: PromptTemplate) -> list[ChatMessa
         sections += "\n\n" + prompt.notes[note]
     values = {"facts": sheet.render(), "sections": sections}
     if prompt.mode == "narrative":
-        values["befunde"] = _findings_text(sheet)
+        values["befunde"] = _findings_text(sheet, claim_notes)
     user = Template(prompt.user).substitute(values)
     return [
         ChatMessage(role="system", content=prompt.system),

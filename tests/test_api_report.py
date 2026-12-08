@@ -29,6 +29,7 @@ from baulens.config import ApiConfig, ReportConfig, Settings, load_config
 from baulens.paths import project_path
 from baulens.report import FakeClient, LLMClient, LLMError, OllamaClient
 from baulens.report.clients import GenerationOptions
+from baulens.report.narrative import check_narrative
 from baulens.report.prompting import ChatMessage, load_prompt
 from baulens.report.replay import load_records, replay_path
 from baulens.report.schemas import LLMResponse, Source
@@ -55,19 +56,29 @@ def service(
     )
 
 
+def _passes_v5(response: ReportResponse) -> bool:
+    narrative = {s.name: s.text for s in response.sections if s.origin == "llm_experimental"}
+    return check_narrative(narrative, version=5).faithful
+
+
 @pytest.fixture(scope="module")
 def outcomes() -> dict[str, tuple[RecordedCase, ReportResponse]]:
-    """One recorded case whose gemma narrative passes its check and one that fails."""
+    """Recorded gemma narratives: one passing checks v4 and v5, one passing only v4 (the
+    replay check), one failing."""
     reports = service()
     found: dict[str, tuple[RecordedCase, ReportResponse]] = {}
+    wanted = {"passed", "passed_v4_only", "failed"}
     for recorded in reports.recorded_cases():
         if MODEL not in recorded.models:
             continue
         response = reports.generate(ReportRequest(case=recorded.case, source="replay", model=MODEL))
-        found.setdefault(response.narrative_check, (recorded, response))
-        if {"passed", "failed"} <= set(found):
+        outcome = response.narrative_check
+        if outcome == "passed" and not _passes_v5(response):
+            outcome = "passed_v4_only"
+        found.setdefault(outcome, (recorded, response))
+        if wanted <= set(found):
             break
-    assert {"passed", "failed"} <= set(found), "recordings changed; pick other cases"
+    assert wanted <= set(found), "recordings changed; pick other cases"
     return found
 
 
@@ -173,6 +184,37 @@ def test_live_narrative_from_a_fake_model(
     assert response.narrative_source == "llm_experimental"
     assert response.experimental and not response.replayed
     assert response.narrative_check == "passed"
+
+
+def test_live_narrative_uses_checker_v5_and_replays_keep_v4(
+    outcomes: dict[str, tuple[RecordedCase, ReportResponse]],
+) -> None:
+    """A recorded narrative that v4 accepted but v5 rejects: the replay still passes (v4, as
+    recorded); the same text from a live model is rejected and the template is delivered."""
+    recorded, replayed = outcomes["passed_v4_only"]
+    assert replayed.narrative_check == "passed"
+    assert not any(check.reason.startswith("Aussage") for check in replayed.checks)
+    accepted = _recorded_replies(recorded.case.case_id)[-1]  # the reply v4 accepted
+
+    def live(checker: int) -> ReportResponse:
+        fake = FakeClient([accepted, accepted], model=MODEL)  # the correction repeats it
+        reports = GeneratorReportService(
+            REPORT_CONFIG.model_copy(update={"narrative_checker": checker}),
+            live_factory=lambda model, timeout_s: fake,
+            live_max_concurrent=1,
+            live_deadline_s=30.0,
+        )
+        return reports.generate(ReportRequest(case=recorded.case, source="live"))
+
+    assert REPORT_CONFIG.narrative_checker == 5
+    response = live(5)
+    assert response.narrative_check == "failed"
+    assert response.narrative_source == "template" and response.fallback_used
+    assert {s.origin for s in response.sections} == {"code", "template"}
+    claims = [v for v in response.rejected_violations if v.status == "restated"]
+    assert claims and all(v.matched_fields and v.reason.startswith("Aussage") for v in claims)
+    assert response.note == PUBLIC_NOTES["rejected"]
+    assert live(4).narrative_check == "passed"
 
 
 def test_live_narrative_with_numbers_is_never_delivered() -> None:

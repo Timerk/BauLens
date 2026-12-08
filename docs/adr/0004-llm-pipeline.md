@@ -77,6 +77,9 @@ use and no agent loop.
   no-findings check is best effort with documented limits, and whether its prose is true is
   not verified. The check fails closed on what it knows (a finite lexicon and number
   vocabulary), at the cost of rejecting some harmless phrasing.
+  [ADR 0008](0008-narrative-claim-check.md) adds checker v5 for new live narratives: a
+  rule-based ban of crack-decision, training-domain and interval claims, whose facts code
+  states.
 - The safety property is the code-rendered findings plus the gate, not the model: a model that
   ignores the rules produces template narratives, never delivered numbers of its own.
 - Moving to another server (llama.cpp server, vLLM on a GPU machine, a hosted API) means one

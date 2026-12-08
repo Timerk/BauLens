@@ -51,6 +51,7 @@ from baulens.report.metrics import (
     save_figure,
 )
 from baulens.report.monitor import LoadMonitor
+from baulens.report.narrative import COMPARISON_NARRATIVE_CHECKER
 from baulens.report.prompting import ChatMessage
 from baulens.report.publication import commit_publication
 from baulens.report.replay import (
@@ -323,7 +324,15 @@ def run_mode(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with LoadMonitor() as monitor, out_path.open("w", encoding="utf-8", newline="\n") as out:
         for index, case in enumerate(cases, start=1):
-            result = generate_report(case, recorder, config, narrative_source="llm", mode=mode)
+            # The published comparison is scored with narrative checker v4 (ADR 0008).
+            result = generate_report(
+                case,
+                recorder,
+                config,
+                narrative_source="llm",
+                mode=mode,
+                narrative_checker=COMPARISON_NARRATIVE_CHECKER,
+            )
             results.append(result)
             out.write(result.model_dump_json() + "\n")
             out.flush()

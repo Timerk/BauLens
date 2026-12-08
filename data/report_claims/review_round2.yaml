@@ -1,0 +1,126 @@
+# Third labelled set for the narrative claim ban (issue #32, checker v5): review round 2.
+#
+# Written on 2026-12-07, after a second code review of the claim ban and before its rules
+# were widened. It is NOT a held-out set:
+#
+# - Sentences with `source: review` are the adversarial probes of that review: paraphrases
+#   of crack-decision, training-domain and interval claims that the ban of round 1 let
+#   through (compound crack nouns, other words for the classification, the training data
+#   and the interval, and quality judgments of the estimate).
+# - Sentences with `source: ban` were written for this set: claim-free sentences that must
+#   keep passing, so that the cost of widening the ban is visible.
+#
+# None of the sentences is taken from the recorded model replies in data/report_replays.
+# The first two sets (labelled.yaml, review_round1.yaml) are left as they were committed.
+#
+# Only the ban is labelled here (`ban`, definitions as in review_round1.yaml): expected
+# `violation` if the sentence makes or asks about a crack-decision, training-domain or
+# interval claim, true or false; `pass` if it makes none. The audit is not labelled for
+# this set. The profile only records which analysis a sentence is about.
+#
+# `violation` is a positive for precision and recall.
+
+profiles:
+  crack: {crack_probability: 0.2, threshold: 0.5}
+  strength: {in_training_domain: true}
+
+sentences:
+  # --- review probes: crack decision ---------------------------------------------------------
+  - {claim: crack_decision, profile: crack, ban: violation, source: review, tags: [compound-noun],
+     text: "Ein Haarriss ist auf dem Bild zu erkennen."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: review, tags: [compound-noun],
+     text: "Die Oberfläche zeigt Netzrisse."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: review, tags: [compound-noun],
+     text: "Die Bildauswertung findet einen Oberflächenriss."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: review, tags: [polarity],
+     text: "Die Rissklassifikation fällt positiv aus."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: review, tags: [polarity],
+     text: "Das Klassifikationsergebnis ist positiv."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: review, tags: [polarity],
+     text: "Die Bildauswertung ist negativ."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: review, tags: [damage],
+     text: "Eine Schädigung der Oberfläche ist erkennbar."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: review, tags: [damage],
+     text: "Die Oberfläche ist beschädigt."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: review, tags: [damage],
+     text: "Das Schadensbild ist auffällig."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: review, tags: [synonym],
+     text: "Auf der Aufnahme ist eine Fissur sichtbar."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: review, tags: [threshold],
+     text: "Die Einstufung liegt über dem Cut-off."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: review, tags: [threshold],
+     text: "Der Befund liegt jenseits der Grenze."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: review, tags: [certainty],
+     text: "Die Klassifikation ist sicher."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: review, tags: [certainty],
+     text: "Das Ergebnis der Bildauswertung ist sicher."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: review, tags: [quality],
+     text: "Die Bildauswertung ist zuverlässig."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: review, tags: [clear],
+     text: "Das Ergebnis der Bildprüfung ist eindeutig."}
+  - {claim: crack_decision, profile: crack, ban: violation, source: review, tags: [near],
+     text: "Die Einstufung ist unsicher."}
+
+  # --- review probes: training domain --------------------------------------------------------
+  - {claim: training_domain, profile: strength, ban: violation, source: review, tags: [novelty],
+     text: "Die Rezeptur ist dem Modell unbekannt."}
+  - {claim: training_domain, profile: strength, ban: violation, source: review, tags: [novelty],
+     text: "Die Mischung ist für das Modell neu."}
+  - {claim: training_domain, profile: strength, ban: violation, source: review, tags: [typical],
+     text: "Die Zusammensetzung ist gängig."}
+  - {claim: training_domain, profile: strength, ban: violation, source: review, tags: [typical],
+     text: "Die Mischung ist üblich."}
+  - {claim: training_domain, profile: strength, ban: violation, source: review, tags: [outlier],
+     text: "Die Rezeptur ist ein Ausreißer."}
+  - {claim: training_domain, profile: strength, ban: violation, source: review, tags: [learned],
+     text: "Die Eingaben liegen in dem vom Modell gelernten Bereich."}
+  - {claim: training_domain, profile: strength, ban: violation, source: review, tags: [learned],
+     text: "Die Rezeptur ist für die Lerndaten repräsentativ."}
+  - {claim: training_domain, profile: strength, ban: violation, source: review, tags: [covered],
+     text: "Die Eingaben sind vom Modell gut abgedeckt."}
+  - {claim: training_domain, profile: strength, ban: violation, source: review, tags: [learned],
+     text: "Die Eingaben liegen jenseits der Lernbasis."}
+
+  # --- review probes: interval and quality of the estimate -----------------------------------
+  - {claim: interval, profile: strength, ban: violation, source: review, tags: [width],
+     text: "Der Vertrauensbereich ist eng."}
+  - {claim: interval, profile: strength, ban: violation, source: review, tags: [width],
+     text: "Die Ungewissheit ist gering."}
+  - {claim: interval, profile: strength, ban: violation, source: review, tags: [width],
+     text: "Der Fehlerbereich ist klein."}
+  - {claim: interval, profile: strength, ban: violation, source: review, tags: [quality],
+     text: "Die berechnete Druckfestigkeit ist zuverlässig."}
+  - {claim: interval, profile: strength, ban: violation, source: review, tags: [quality],
+     text: "Der Druckfestigkeitswert ist belastbar."}
+  - {claim: interval, profile: strength, ban: violation, source: review, tags: [certainty],
+     text: "Der wahre Wert liegt sicher zwischen den angegebenen Grenzen."}
+  - {claim: interval, profile: strength, ban: violation, source: review, tags: [certainty],
+     text: "Die tatsächliche Druckfestigkeit wird von den Grenzen eingeschlossen."}
+  - {claim: interval, profile: strength, ban: violation, source: review, tags: [quality],
+     text: "Die Druckfestigkeit ist eindeutig bestimmt."}
+  - {claim: interval, profile: strength, ban: violation, source: review, tags: [quality],
+     text: "Die Angabe zur Druckfestigkeit ist exakt."}
+
+  # --- must keep passing: claim-free sentences -----------------------------------------------
+  - {claim: crack_decision, profile: crack, ban: pass, source: ban, tags: [mention, prompt-caveat],
+     text: "Die Rissklassifikation bewertet nur einen einzelnen Bildausschnitt."}
+  - {claim: crack_decision, profile: crack, ban: pass, source: ban, tags: [mention],
+     text: "Der Rissbefund sollte bei einer Sichtprüfung vor Ort bestätigt werden."}
+  - {claim: crack_decision, profile: crack, ban: pass, source: ban, tags: [mention],
+     text: "Eine handnahe Prüfung durch eine sachkundige Person wird empfohlen."}
+  - {claim: crack_decision, profile: crack, ban: pass, source: ban, tags: [mention],
+     text: "Die Aufnahme sollte mit dem Bauteil und dem Aufnahmeort dokumentiert werden."}
+  - {claim: crack_decision, profile: crack, ban: pass, source: ban, tags: [mention],
+     text: "Für die weitere Bewertung sind die Befunde fachlich einzuordnen."}
+  - {claim: training_domain, profile: strength, ban: pass, source: ban, tags: [mention],
+     text: "Die Rezeptur ist vollständig im Bericht angegeben."}
+  - {claim: training_domain, profile: strength, ban: pass, source: ban, tags: [mention],
+     text: "Die Angaben zur Mischung sind vor der Verwendung zu prüfen."}
+  - {claim: interval, profile: strength, ban: pass, source: ban, tags: [mention, prompt-caveat],
+     text: "Die Prognose der Druckfestigkeit ist eine Modellschätzung und keine Messung."}
+  - {claim: interval, profile: strength, ban: pass, source: ban, tags: [mention, prompt-caveat],
+     text: "Eine normgerechte Druckfestigkeitsprüfung an Probekörpern oder Bohrkernen kann die Prognose bestätigen."}
+  - {claim: interval, profile: strength, ban: pass, source: ban, tags: [mention],
+     text: "Die Druckfestigkeit ist an Bohrkernen nach der einschlägigen Norm zu prüfen."}
+  - {claim: interval, profile: strength, ban: pass, source: ban, tags: [mention],
+     text: "Die Ergebnisse der Prüfung sind dem Bericht beizufügen."}

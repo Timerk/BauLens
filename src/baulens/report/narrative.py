@@ -21,16 +21,31 @@ This check is **best effort** for the experimental LLM narrative; it does not cl
 recognise every notation of a number or every phrasing of a finding. Known limits: findings
 phrased with synonyms outside :data:`FINDINGS` ("Rissgefahr"), numbers in other languages'
 words, and words outside the German number vocabulary. The default report contains no
-model-written text at all. What is *not* checked: whether the narrative's prose is true or
-sensible.
+model-written text at all.
+
+Versions: **v4** is rules 1 to 4 above, the check of the published comparison and its recorded
+replies. **v5** adds the claim ban of :mod:`baulens.report.claims` (ADR 0008): the prose may
+make no crack-decision, training-domain or prediction-interval claim at all, true or false;
+code renders those facts in the findings. A claim phrased outside the ban's patterns still
+passes. v5 is the default for new live narratives (``ReportConfig.narrative_checker``);
+replays and ``report compare`` keep v4. Whether the rest of the prose is true or sensible is
+not checked. :func:`audit_claim_text` verifies claims against the facts instead of banning
+them; it describes recorded narratives post hoc and gates nothing.
 """
 
 import re
 import unicodedata
 from collections.abc import Mapping
 
+from baulens.config import NarrativeCheckerVersion
+from baulens.report.claims import ClaimVerdict, audit_claims, banned_claims
+from baulens.report.facts import FactSheet
 from baulens.report.numerals import find_numerals, normalize_typography
 from baulens.report.schemas import FaithfulnessResult, NumberCheck, SectionName
+
+COMPARISON_NARRATIVE_CHECKER: NarrativeCheckerVersion = 4
+"""The narrative check of the published comparison; its recorded replies are scored with it."""
+LATEST_NARRATIVE_CHECKER: NarrativeCheckerVersion = 5
 
 FINDINGS: tuple[tuple[str, str], ...] = (
     ("Rissbefund", r"\b(riss|risse|risses|rissen)\b|rissfrei\w*|rissbehaftet\w*|gerissen\w*"),
@@ -98,8 +113,48 @@ def _check(section: str, start: int, end: int, text: str, kind: str, reason: str
     )
 
 
-def check_narrative_text(text: str, *, section: str = "text") -> FaithfulnessResult:
-    """All violations in one narrative text (positions refer to the normalised text)."""
+def _claim_check(section: str, verdict: ClaimVerdict) -> NumberCheck:
+    claim = verdict.claim
+    return NumberCheck(
+        section=section,
+        start=claim.start,
+        end=claim.end,
+        text=claim.text,
+        kind="claim",
+        value=claim.type,
+        status="ok" if verdict.reason is None else "restated",
+        matched_fields=list(verdict.fields),
+        reason=verdict.reason or "Aussage durch die Befunde gedeckt (Audit)",
+    )
+
+
+def checked_text(text: str) -> str:
+    """The displayed text without markup, as the rules see it."""
+    return _STRIPPED.sub("", displayed_text(text))
+
+
+def ban_claim_text(text: str, *, section: str = "text") -> FaithfulnessResult:
+    """Only the v5 claim ban of one narrative text: every claim cue is a violation."""
+    claims = banned_claims(checked_text(text))
+    return FaithfulnessResult(checks=[_claim_check(section, verdict) for verdict in claims])
+
+
+def audit_claim_text(text: str, sheet: FactSheet, *, section: str = "text") -> FaithfulnessResult:
+    """The post-hoc claim audit of one narrative text, verified claims included."""
+    claims = audit_claims(checked_text(text), sheet)
+    return FaithfulnessResult(checks=[_claim_check(section, verdict) for verdict in claims])
+
+
+def check_narrative_text(
+    text: str,
+    *,
+    section: str = "text",
+    version: NarrativeCheckerVersion = COMPARISON_NARRATIVE_CHECKER,
+) -> FaithfulnessResult:
+    """All checks of one narrative text (positions refer to the normalised text).
+
+    ``version=5`` adds the claim ban.
+    """
     shown = displayed_text(text)
     checks = [
         _check(section, m.start(), m.end(), m.group(), "brace", "Formatierung im Freitext")
@@ -127,13 +182,19 @@ def check_narrative_text(text: str, *, section: str = "text") -> FaithfulnessRes
             checks.append(
                 _check(section, match.start(), match.end(), match.group(), "finding", reason)
             )
+    if version == 5:
+        checks += [_claim_check(section, verdict) for verdict in banned_claims(text)]
     checks.sort(key=lambda check: check.start)
     return FaithfulnessResult(checks=checks)
 
 
-def check_narrative(sections: Mapping[SectionName, str]) -> FaithfulnessResult:
+def check_narrative(
+    sections: Mapping[SectionName, str],
+    *,
+    version: NarrativeCheckerVersion = COMPARISON_NARRATIVE_CHECKER,
+) -> FaithfulnessResult:
     """Check every narrative section and merge the results."""
     checks: list[NumberCheck] = []
     for name, text in sections.items():
-        checks += check_narrative_text(text, section=name).checks
+        checks += check_narrative_text(text, section=name, version=version).checks
     return FaithfulnessResult(checks=checks)
